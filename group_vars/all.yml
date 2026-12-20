@@ -126,6 +126,6 @@ grafana_storage_size: 5Gi
 public_access_label: "{{ cluster_name }}.network/public-access"
 
 # Argo CD GitOps repository
-argocd_repository_url: git@github.com:logandzwon/home-lab-Argo-CD.git
+argocd_repository_url: git@github.com:logandzwon/home-lab-workloads.git
 argocd_repository_name: home-lab-workloads
 argocd_repository_key: "{{ lookup('env', 'HOME') }}/Documents/Lab/secrets/argocd/github-deploy-key"
