@@ -1,0 +1,42 @@
+provider:
+  name: cloudflare
+sources:
+  - gateway-httproute
+policy: upsert-only
+registry: txt
+txtOwnerId: {{ external_dns_public_owner_id }}
+txtPrefix: external-dns-
+domainFilters:
+  - {{ public_domain }}
+interval: 1m
+logLevel: info
+nodeSelector:
+  kubernetes.io/os: linux
+  node-role.kubernetes.io/control-plane: ""
+env:
+  - name: CF_API_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: cloudflare-api-token
+        key: api-token
+extraArgs:
+  - --gateway-name=traefik-external-gateway
+  - --gateway-namespace=traefik-external
+  - --exclude-domains={{ internal_domain }}
+  - --annotation-filter={{ dns_annotation_prefix }}/public=true
+  - --cloudflare-proxied
+  - --managed-record-types=CNAME
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: {{ node_power_label }}
+              operator: In
+              values:
+                - always-on
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

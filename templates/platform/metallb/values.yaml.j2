@@ -1,0 +1,24 @@
+controller:
+  nodeSelector:
+    kubernetes.io/os: linux
+    node-role.kubernetes.io/control-plane: ""
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: {{ node_power_label }}
+                operator: In
+                values:
+                  - always-on
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+speaker:
+  enabled: true
+  frr:
+    enabled: false
+frrk8s:
+  enabled: false

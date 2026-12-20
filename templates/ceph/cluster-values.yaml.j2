@@ -1,0 +1,230 @@
+operatorNamespace: rook-ceph
+
+configOverride: |
+  [osd]
+  osd_dmcrypt_key_size = 256
+  osd_memory_target = 1610612736
+
+  [mds]
+  mds_cache_memory_limit = 536870912
+
+toolbox:
+  enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+
+monitoring:
+  enabled: true
+
+cephClusterSpec:
+  cephVersion:
+    image: quay.io/ceph/ceph:v20.2.5
+    allowUnsupported: false
+
+  dataDirHostPath: /var/lib/rook
+
+  mon:
+    count: 3
+    allowMultiplePerNode: false
+
+  mgr:
+    count: 2
+    allowMultiplePerNode: false
+
+  dashboard:
+    enabled: true
+    ssl: true
+    sslCertificateRef: ceph-dashboard-backend-tls
+
+  security:
+    cephx:
+      allowedCiphers:
+        - aes256k
+      csi:
+        keyType: aes256k
+        keyRotationPolicy: KeyGeneration
+        keyGeneration: 2
+        keepPriorKeyCountMax: 0
+
+  network:
+    connections:
+      encryption:
+        enabled: false
+      compression:
+        enabled: false
+      requireMsgr2: true
+
+  placement:
+    all:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: node-role.kubernetes.io/control-plane
+                  operator: Exists
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+
+  resources:
+    mon:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+
+    mgr:
+      requests:
+        cpu: 250m
+        memory: 384Mi
+      limits:
+        memory: 1Gi
+
+    osd:
+      requests:
+        cpu: 500m
+        memory: 1536Mi
+      limits:
+        memory: null
+
+  storage:
+    useAllNodes: false
+    useAllDevices: false
+    config:
+      encryptedDevice: "{{ ceph_encrypted | bool | lower }}"
+      osdsPerDevice: "{{ ceph_osds_per_device }}"
+    nodes:
+{{ ceph_layout | to_nice_yaml(indent=2) | indent(6, true) }}
+
+  disruptionManagement:
+    managePodBudgets: true
+    osdMaintenanceTimeout: 30
+
+cephBlockPools:
+  - name: replicapool
+    spec:
+      failureDomain: host
+      deviceClass: hdd
+      replicated:
+        size: {{ ceph_replica_size }}
+        requireSafeReplicaSize: true
+      parameters:
+        min_size: "{{ ceph_min_replica_size }}"
+        pg_autoscale_mode: "on"
+        compression_mode: none
+    storageClass:
+      enabled: true
+      name: ceph-rbd
+      isDefault: false
+      reclaimPolicy: Delete
+      allowVolumeExpansion: true
+      volumeBindingMode: Immediate
+      mountOptions: []
+      parameters:
+        imageFormat: "2"
+        imageFeatures: layering
+        csi.storage.k8s.io/provisioner-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-expand-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-publish-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/controller-publish-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-modify-secret-name: rook-csi-rbd-provisioner
+        csi.storage.k8s.io/controller-modify-secret-namespace: rook-ceph
+        csi.storage.k8s.io/node-stage-secret-name: rook-csi-rbd-node
+        csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+        csi.storage.k8s.io/node-publish-secret-name: rook-csi-rbd-node
+        csi.storage.k8s.io/node-publish-secret-namespace: rook-ceph
+        csi.storage.k8s.io/fstype: ext4
+cephFileSystems:
+  - name: cephfs
+    spec:
+      metadataPool:
+        failureDomain: host
+        deviceClass: hdd
+        replicated:
+          size: {{ ceph_replica_size }}
+          requireSafeReplicaSize: true
+        parameters:
+          min_size: "{{ ceph_min_replica_size }}"
+          pg_autoscale_mode: "on"
+          compression_mode: none
+
+      dataPools:
+        - name: data0
+          failureDomain: host
+          deviceClass: hdd
+          replicated:
+            size: {{ ceph_replica_size }}
+            requireSafeReplicaSize: true
+          parameters:
+            min_size: "{{ ceph_min_replica_size }}"
+            pg_autoscale_mode: "on"
+            compression_mode: none
+
+      metadataServer:
+        activeCount: 1
+        activeStandby: true
+        placement:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            memory: 1Gi
+        priorityClassName: system-cluster-critical
+
+    storageClass:
+      enabled: true
+      isDefault: false
+      name: ceph-fs
+      pool: data0
+      reclaimPolicy: Delete
+      allowVolumeExpansion: true
+      volumeBindingMode: Immediate
+      mountOptions: []
+      parameters:
+        mounter: kernel
+        csi.storage.k8s.io/provisioner-secret-name: rook-csi-cephfs-provisioner
+        csi.storage.k8s.io/provisioner-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-expand-secret-name: rook-csi-cephfs-provisioner
+        csi.storage.k8s.io/controller-expand-secret-namespace: rook-ceph
+        csi.storage.k8s.io/controller-publish-secret-name: rook-csi-cephfs-provisioner
+        csi.storage.k8s.io/controller-publish-secret-namespace: rook-ceph
+        csi.storage.k8s.io/node-stage-secret-name: rook-csi-cephfs-node
+        csi.storage.k8s.io/node-stage-secret-namespace: rook-ceph
+cephObjectStores: []
+
+route:
+  dashboard:
+    annotations:
+      {{ dns_annotation_prefix }}/internal: "true"
+    host:
+      name: ceph.{{ internal_domain }}
+      path: /
+      pathType: PathPrefix
+    parentRefs:
+      - name: traefik-gateway
+        namespace: traefik
+        sectionName: websecure

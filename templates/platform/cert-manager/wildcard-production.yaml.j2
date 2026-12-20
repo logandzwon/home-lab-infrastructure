@@ -1,0 +1,20 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: k8s-wildcard-production
+  namespace: traefik
+spec:
+  secretName: k8s-wildcard-production-tls
+
+  dnsNames:
+    - "*.{{ internal_domain }}"
+
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always
+
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+    group: cert-manager.io

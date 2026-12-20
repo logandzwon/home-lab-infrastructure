@@ -1,0 +1,63 @@
+- name: Inspect dedicated logical volume
+  stat:
+    path: "/dev/{{ system_volume_group }}/{{ item }}"
+  register: lv_device
+
+- name: Check existing mount
+  command: "findmnt -n -o SOURCE --mountpoint /var/lib/{{ item }}"
+  register: lv_mount
+  failed_when: lv_mount.rc not in [0, 1]
+  changed_when: false
+
+- name: Validate existing mounted device
+  shell: |
+    set -eu
+    test "$(readlink -f '{{ lv_mount.stdout }}')" = \
+         "$(readlink -f /dev/{{ system_volume_group }}/{{ item }})"
+  when: lv_mount.rc == 0
+  changed_when: false
+
+- name: Refuse to hide existing data
+  shell: |
+    set -eu
+    test -z "$(ls -A /var/lib/{{ item }} 2>/dev/null)"
+  when: lv_mount.rc != 0
+  changed_when: false
+
+- name: Create or extend dedicated logical volume
+  community.general.lvol:
+    vg: "{{ system_volume_group }}"
+    lv: "{{ item }}"
+    size: "{{ etcd_lv_size if item == 'etcd' else containerd_lv_size }}"
+    shrink: false
+    resizefs: "{{ lv_device.stat.exists }}"
+
+- name: Create filesystem on newly created logical volume
+  community.general.filesystem:
+    dev: "/dev/{{ system_volume_group }}/{{ item }}"
+    fstype: ext4
+    force: false
+  when: not lv_device.stat.exists
+
+- name: Ensure mount directory exists
+  file:
+    path: "/var/lib/{{ item }}"
+    state: directory
+    mode: '0755'
+
+- name: Mount dedicated logical volume
+  ansible.posix.mount:
+    path: "/var/lib/{{ item }}"
+    src: "/dev/{{ system_volume_group }}/{{ item }}"
+    fstype: ext4
+    opts: defaults,noatime
+    passno: '2'
+    state: mounted
+
+- name: Remove empty lost+found from etcd filesystem
+  shell: |
+    test ! -d /var/lib/etcd/lost+found ||
+      rmdir /var/lib/etcd/lost+found
+  when: item == 'etcd'
+  changed_when: false
+

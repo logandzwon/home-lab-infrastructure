@@ -1,0 +1,4 @@
+---
+# Worker system storage minimum sizes
+root_lv_size: 40G
+containerd_lv_size: 30G

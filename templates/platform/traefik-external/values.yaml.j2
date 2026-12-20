@@ -1,0 +1,129 @@
+deployment:
+  enabled: true
+  kind: Deployment
+  replicas: 1
+
+nodeSelector:
+  kubernetes.io/os: linux
+
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: {{ node_power_label }}
+              operator: In
+              values:
+                - always-on
+
+hostNetwork: false
+
+ingressClass:
+  enabled: false
+
+providers:
+  kubernetesCRD:
+    enabled: false
+
+  kubernetesIngress:
+    enabled: false
+
+  kubernetesGateway:
+    enabled: true
+    gatewayClass: traefik-external
+    crossProviderNamespaces:
+      - ""
+    gateways:
+      - name: traefik-external-gateway
+        namespace: traefik-external
+
+gatewayClass:
+  enabled: true
+  name: traefik-external
+
+gateway:
+  enabled: true
+  name: traefik-external-gateway
+
+  listeners:
+    web:
+      port: 8000
+      protocol: HTTP
+      hostname: "*.{{ public_domain }}"
+      namespacePolicy:
+        from: Selector
+        selector:
+          matchLabels:
+            "{{ public_access_label }}": "true"
+
+    websecure:
+      port: 8443
+      protocol: HTTPS
+      hostname: "*.{{ public_domain }}"
+      namespacePolicy:
+        from: Selector
+        selector:
+          matchLabels:
+            "{{ public_access_label }}": "true"
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          name: apps-wildcard-production-tls
+          group: ""
+
+service:
+  enabled: true
+  annotations:
+    metallb.io/address-pool: static-vips
+    metallb.io/loadBalancerIPs: "{{ external_ingress_vip }}"
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+    expose:
+      default: true
+
+  websecure:
+    port: 8443
+    exposedPort: 443
+    expose:
+      default: true
+
+api:
+  dashboard: false
+  insecure: false
+
+ingressRoute:
+  dashboard:
+    enabled: false
+
+log:
+  level: INFO
+
+accessLog:
+  enabled: true
+
+metrics:
+  prometheus:
+    enabled: true
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+persistence:
+  enabled: false
+
+additionalArguments:
+  - "--entrypoints.web.http.aliasheadersstrategy=reject"
+  - "--entrypoints.websecure.http.aliasheadersstrategy=reject"
+  - "--entrypoints.metrics.http.aliasheadersstrategy=reject"
+  - "--entrypoints.traefik.http.aliasheadersstrategy=reject"

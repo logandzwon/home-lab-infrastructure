@@ -1,0 +1,41 @@
+image:
+  repository: docker.io/rook/ceph
+  tag: v1.21.4
+  pullPolicy: IfNotPresent
+
+crds:
+  enabled: true
+
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+enableDiscoveryDaemon: false
+
+csi:
+  installCsiOperator: true
+
+monitoring:
+  enabled: true
+
+logLevel: INFO
+
+ceph-csi-operator:
+  controllerManager:
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: ""
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule

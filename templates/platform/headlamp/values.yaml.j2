@@ -1,0 +1,86 @@
+# Headlamp
+# Chart: 0.46.0
+# Application: v0.46.0
+
+replicaCount: 1
+config:
+  inCluster: true
+  inClusterContextName: "{{ cluster_name }}"
+  baseURL: ""
+  sessionTTL: 3600
+  unsafeUseServiceAccountToken: false
+  enableHelm: false
+  oidc:
+    secret:
+      create: false
+    externalSecret:
+      enabled: false
+    autoLogin: false
+  staticPlugins:
+    enabled: false
+serviceAccount:
+  create: true
+  name: headlamp
+automountServiceAccountToken: true
+clusterRoleBinding:
+  create: false
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 100
+  runAsGroup: 101
+  privileged: false
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+service:
+  type: ClusterIP
+  port: 80
+ingress:
+  enabled: false
+persistentVolumeClaim:
+  enabled: false
+nodeSelector:
+  kubernetes.io/os: linux
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+# Writable configuration directory for hardened filesystem
+env:
+  - name: XDG_CONFIG_HOME
+    value: /tmp/headlamp-config
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: {{ node_power_label }}
+              operator: In
+              values:
+                - always-on
+
+# KubeVirt virtualization plugin
+# Naval Group Headlamp KubeVirt v0.3.1
+# Native Kubernetes OCI image volume
+# Digest pinned for reproducible deployment
+volumes:
+  - name: kubevirt-plugin
+    image:
+      reference: ghcr.io/naval-group/headlamp-kubevirt-oci@sha256:70fea888570df4ce93dac05eeb36150f3fa7a1e12aa74278b8ee7e34d556dc99
+      pullPolicy: IfNotPresent
+
+volumeMounts:
+  - name: kubevirt-plugin
+    mountPath: /headlamp/plugins/kubevirt
+    readOnly: true

@@ -1,0 +1,22 @@
+---
+- name: Render current kubelet CSR authorization policy
+  template:
+    src: templates/platform/kubelet-csr-approver/values.yaml.j2
+    dest: "{{ lab_root }}/platform/kubelet-csr-approver/values.yaml"
+    mode: '0600'
+  delegate_to: "{{ primary }}"
+  run_once: true
+
+- name: Reconcile kubelet CSR approver
+  command:
+    cmd: >-
+      helm upgrade --install kubelet-csr-approver
+      charts/kubelet-csr-approver-1.2.16.tgz
+      -n kube-system
+      -f platform/kubelet-csr-approver/values.yaml
+      --wait --timeout 5m
+    chdir: "{{ lab_root }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  delegate_to: "{{ primary }}"
+  run_once: true

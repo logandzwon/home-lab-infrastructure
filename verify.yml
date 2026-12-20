@@ -1,0 +1,35 @@
+- name: Read-only live checks against the Kubernetes cluster
+  hosts: primary_controller
+  become: true
+  gather_facts: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Verify backends and gateway acceptance
+      shell: |
+        set -euo pipefail
+        kubectl get httproute -n {{ item }} -o json |
+          jq -e 'any(.status.parents[]?; [.conditions[] | select(.status=="True") | .type] | contains(["Accepted","ResolvedRefs"]))'
+      args:
+        executable: /bin/bash
+      loop: [headlamp headlamp, rook-ceph rook-ceph-dashboard, monitoring grafana]
+      changed_when: false
+    - name: Check active monitoring data through the authenticated API proxy
+      shell: |
+        set -euo pipefail
+        kubectl get --raw "/api/v1/namespaces/monitoring/services/http:lab-kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=$(jq -rn --arg q '{{ item }}' '$q|@uri')" |
+          jq -e '.status=="success" and (.data.result | length > 0)'
+      args:
+        executable: /bin/bash
+      changed_when: false
+      loop:
+        - ceph_health_status == 0
+        - count(lab_collection_timestamp_seconds) >= 3
+        - count(certmanager_certificate_expiration_timestamp_seconds) >= 4
+        - up{namespace="kubevirt"} == 1
+        - node_hwmon_temp_celsius or node_thermal_zone_temp
+        - lab_smart_passed == 1
+      register: metrics_check
+      retries: 12
+      delay: 10
+      until: metrics_check.rc == 0

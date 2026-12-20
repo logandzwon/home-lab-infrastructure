@@ -1,0 +1,70 @@
+---
+- name: Authorize destructive Kubernetes reset
+  hosts: cluster
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+
+  tasks:
+    - name: Require explicit reset authorization
+      ansible.builtin.assert:
+        that:
+          - confirm_reset | default(false) | bool
+        fail_msg: >
+          This destroys Kubernetes cluster state.
+          Supply -e confirm_reset=true to proceed.
+
+    - name: Refuse reset when persistent Rook state exists
+      ansible.builtin.shell: |
+        test ! -d /var/lib/rook || test -z "$(ls -A /var/lib/rook)"
+      changed_when: false
+
+- name: Reset Kubernetes hosts
+  hosts: cluster
+  become: true
+  any_errors_fatal: true
+
+  tasks:
+    - name: Reset kubeadm
+      ansible.builtin.command:
+        cmd: >
+          kubeadm reset --force
+          --cri-socket unix:///run/containerd/containerd.sock
+      register: reset_result
+
+    - name: Stop kubelet
+      ansible.builtin.systemd_service:
+        name: kubelet
+        state: stopped
+
+    - name: Remove residual Kubernetes and Cilium configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/kubernetes
+        - /etc/cni/net.d/05-cilium.conflist
+        - /opt/cni/bin/cilium-cni
+        - /var/lib/cni
+        - /var/lib/cilium
+        - /root/.kube
+        - /root/kubeadm.yaml
+
+    - name: Reboot to clear transient networking state
+      ansible.builtin.reboot:
+        reboot_timeout: 300
+        post_reboot_delay: 5
+
+    - name: Verify bootstrap configuration is absent
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubelet_config
+
+    - name: Confirm host is ready for bootstrap
+      ansible.builtin.assert:
+        that:
+          - not kubelet_config.stat.exists
+
+    - name: Verify containerd is operational
+      ansible.builtin.command: crictl info
+      changed_when: false

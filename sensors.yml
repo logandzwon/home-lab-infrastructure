@@ -1,0 +1,32 @@
+- file:
+    path: /var/lib/lab-metrics
+    state: directory
+    mode: '0755'
+- copy:
+    src: collect.py
+    dest: /usr/local/sbin/lab-metrics
+    mode: '0755'
+- copy:
+    dest: /etc/systemd/system/lab-metrics.service
+    content: |
+      [Unit]
+      Description=Collect SMART, ZFS, GPU and Kubernetes certificate metrics
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/lab-metrics
+      TimeoutStartSec=90
+- copy:
+    dest: /etc/systemd/system/lab-metrics.timer
+    content: |
+      [Timer]
+      OnBootSec=30
+      OnUnitActiveSec=2min
+      [Install]
+      WantedBy=timers.target
+- systemd_service:
+    name: lab-metrics.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+- command: /usr/local/sbin/lab-metrics
+  changed_when: false

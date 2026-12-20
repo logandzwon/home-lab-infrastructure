@@ -1,0 +1,56 @@
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+
+localAPIEndpoint:
+  advertiseAddress: "{{ ansible_host }}"
+  bindPort: {{ kubernetes_api_port }}
+
+nodeRegistration:
+  name: "{{ inventory_hostname }}"
+  criSocket: unix:///run/containerd/containerd.sock
+  kubeletExtraArgs:
+    - name: node-ip
+      value: "{{ ansible_host }}"
+
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+
+clusterName: "{{ cluster_name }}"
+kubernetesVersion: v{{ kubernetes_version }}
+controlPlaneEndpoint: "{{ kubernetes_api_endpoint }}"
+imageRepository: registry.k8s.io
+
+networking:
+  dnsDomain: {{ kubernetes_dns_domain }}
+  podSubnet: {{ kubernetes_pod_subnet }}
+  serviceSubnet: {{ kubernetes_service_subnet }}
+
+apiServer:
+  certSANs:
+    - {{ kubernetes_api_hostname }}
+    - {{ kubernetes_api_vip }}
+
+etcd:
+  local:
+    dataDir: /var/lib/etcd
+
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+
+cgroupDriver: systemd
+failSwapOn: true
+serverTLSBootstrap: true
+rotateCertificates: true
+
+containerLogMaxSize: 10Mi
+containerLogMaxFiles: 5
+
+systemReserved:
+  cpu: 250m
+  memory: 512Mi
+
+kubeReserved:
+  cpu: 250m
+  memory: 512Mi

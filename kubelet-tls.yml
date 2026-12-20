@@ -1,0 +1,45 @@
+---
+- name: Configure cluster-wide kubelet serving TLS
+  hosts: primary_controller
+  become: true
+  gather_facts: false
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+  tasks:
+    - name: Read cluster kubelet configuration
+      command: >-
+        kubectl -n kube-system get configmap kubelet-config
+        -o json
+      register: kubelet_cm
+      changed_when: false
+
+    - name: Parse cluster kubelet configuration
+      set_fact:
+        kubelet_config: "{{ (kubelet_cm.stdout | from_json).data.kubelet | from_yaml }}"
+
+    - name: Enable serving certificate bootstrapping in ConfigMap
+      command:
+        argv:
+          - kubectl
+          - -n
+          - kube-system
+          - patch
+          - configmap
+          - kubelet-config
+          - --type=merge
+          - -p
+          - "{{ {'data': {'kubelet': (kubelet_config | combine({'serverTLSBootstrap': true, 'rotateCertificates': true}) | to_nice_yaml)}} | to_json }}"
+      when: >-
+        not (kubelet_config.serverTLSBootstrap | default(false) | bool)
+        or not (kubelet_config.rotateCertificates | default(false) | bool)
+
+- name: Reconcile kubelet serving TLS on controllers
+  hosts: controllers
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: kubelet-tls-node.yml

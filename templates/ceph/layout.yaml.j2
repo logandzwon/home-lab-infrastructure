@@ -1,0 +1,7 @@
+{% for node in groups['controllers'] %}
+- name: {{ node }}
+  devices:
+{% for device in hostvars[node].ceph_devices | default([]) %}
+    - name: {{ device }}
+{% endfor %}
+{% endfor %}

@@ -1,0 +1,19 @@
+---
+- name: Wait for SSH connectivity
+  wait_for_connection:
+    timeout: 180
+
+- name: Wait for Kubernetes node readiness
+  command: >-
+    kubectl --kubeconfig=/etc/kubernetes/admin.conf
+    wait node/{{ inventory_hostname }}
+    --for=condition=Ready
+    --timeout=180s
+  delegate_to: "{{ primary }}"
+  changed_when: false
+
+- name: Return worker to scheduling pool
+  command: >-
+    kubectl --kubeconfig=/etc/kubernetes/admin.conf
+    uncordon {{ inventory_hostname }}
+  delegate_to: "{{ primary }}"

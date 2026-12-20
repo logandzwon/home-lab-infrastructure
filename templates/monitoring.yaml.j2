@@ -1,0 +1,95 @@
+prometheus:
+  prometheusSpec:
+    retention: {{ prometheus_retention }}
+    retentionSize: {{ prometheus_retention_size }}
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: ceph-rbd
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: {{ prometheus_storage_size }}}}
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: ceph-rbd
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: {{ alertmanager_storage_size }}}}
+grafana:
+  enabled: true
+  deploymentStrategy: {type: Recreate}
+  progressDeadlineSeconds: 900
+  startupProbe:
+    httpGet:
+      path: /healthz
+      port: grafana
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 60
+  persistence:
+    enabled: true
+    storageClassName: ceph-rbd
+    size: {{ grafana_storage_size }}
+  grafana.ini:
+    server:
+      root_url: https://grafana.{{ internal_domain }}
+prometheus-node-exporter:
+  extraArgs:
+    - --collector.textfile.directory=/host/root/var/lib/lab-metrics
+    - --collector.hwmon
+    - --collector.thermal_zone
+    - --collector.nfs
+    - --collector.nfsd
+    - --collector.mountstats
+    - --collector.zfs
+# kubeadm binds these components to loopback by default.
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeProxy: {enabled: false}
+additionalPrometheusRulesMap:
+  dell-lab:
+    groups:
+      - name: lab.infrastructure
+        rules:
+          - alert: LabCertificateExpiring
+            expr: (certmanager_certificate_expiration_timestamp_seconds - time() < 1209600) or (lab_pki_expiry_seconds - time() < 1209600)
+            for: 15m
+            labels: {severity: warning}
+          - alert: CertificateNotReady
+            expr: certmanager_certificate_ready_status{condition="True"} == 0
+            for: 30m
+            labels: {severity: warning}
+          - alert: LabDiskFault
+            expr: lab_smart_passed == 0
+            for: 2m
+            labels: {severity: critical}
+          - alert: LabHighTemperature
+            expr: node_hwmon_temp_celsius > 85 or node_thermal_zone_temp > 85 or lab_disk_temperature_celsius > 55 or lab_gpu_temperature_celsius > 85
+            for: 5m
+            labels: {severity: warning}
+          - alert: LabCephUnhealthy
+            expr: ceph_health_status > 0 or ceph_osd_up == 0 or absent(ceph_health_status)
+            for: 10m
+            labels: {severity: critical}
+          - alert: LabZpoolIssue
+            expr: lab_zpool_online == 0 or lab_zpool_free_ratio < 0.15
+            for: 5m
+            labels: {severity: warning}
+          - alert: LabNFSRetransmits
+            expr: rate(node_nfs_rpc_retransmissions_total[5m]) > 1
+            for: 10m
+            labels: {severity: warning}
+          - alert: LabCollectorMissing
+            expr: (time() - lab_collection_timestamp_seconds > 600) or (up{job="node-exporter"} == 1 unless on(instance) lab_collection_timestamp_seconds) or absent(certmanager_certificate_expiration_timestamp_seconds) or lab_gpu_engine_sample == 0
+            for: 10m
+            labels: {severity: warning}
+          - alert: KubeVirtUnavailable
+            expr: kube_deployment_status_replicas_available{namespace="kubevirt",deployment=~"virt-api|virt-controller"} < 1 or absent(up{namespace="kubevirt"} == 1)
+            for: 10m
+            labels: {severity: critical}

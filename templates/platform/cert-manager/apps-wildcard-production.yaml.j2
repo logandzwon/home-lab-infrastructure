@@ -1,0 +1,17 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: apps-wildcard-production
+  namespace: traefik
+spec:
+  secretName: apps-wildcard-production-tls
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - "*.{{ public_domain }}"
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always

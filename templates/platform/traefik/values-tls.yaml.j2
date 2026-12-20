@@ -1,0 +1,25 @@
+gateway:
+  listeners:
+    websecure:
+      port: 8443
+      protocol: HTTPS
+      hostname: "*.{{ internal_domain }}"
+      namespacePolicy:
+        from: All
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          name: k8s-wildcard-production-tls
+          group: ""
+
+    websecure-apps:
+      port: 8443
+      protocol: HTTPS
+      hostname: "*.{{ public_domain }}"
+      namespacePolicy:
+        from: All
+      mode: Terminate
+      certificateRefs:
+        - kind: Secret
+          name: apps-wildcard-production-tls
+          group: ""

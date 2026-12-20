@@ -1,0 +1,74 @@
+# Detect the host MTU on either a standard or jumbo underlay
+MTU: 0
+ipam:
+  mode: kubernetes
+routingMode: tunnel
+tunnelProtocol: vxlan
+ipv4:
+  enabled: true
+ipv6:
+  enabled: false
+kubeProxyReplacement: false
+k8sServiceHost: {{ kubernetes_api_hostname }}
+k8sServicePort: {{ kubernetes_api_port }}
+operator:
+  replicas: 2
+hubble:
+  enabled: true
+  relay:
+    enabled: true
+    nodeSelector:
+      kubernetes.io/os: linux
+      node-role.kubernetes.io/control-plane: ""
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: {{ node_power_label }}
+                  operator: In
+                  values:
+                    - always-on
+      podAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                k8s-app: cilium
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+  ui:
+    enabled: true
+    nodeSelector:
+      kubernetes.io/os: linux
+      node-role.kubernetes.io/control-plane: ""
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: {{ node_power_label }}
+                  operator: In
+                  values:
+                    - always-on
+    tolerations:
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+# Multus compatibility and secondary physical networking.
+cni:
+  exclusive: false
+bpf:
+  vlanBypass:
+    - 41
+    - 42
+    - 43
+# Controlled Cilium agent rolling updates.
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1

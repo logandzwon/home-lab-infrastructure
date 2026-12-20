@@ -1,0 +1,19 @@
+alertmanager:
+  alertmanagerSpec:
+    secrets: [lab-notifications]
+  config:
+    route:
+      receiver: lab
+      group_by: [namespace, alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers: ['alertname="Watchdog"']
+    receivers:
+      - name: "null"
+      - name: lab
+        webhook_configs:
+          - url_file: /etc/alertmanager/secrets/lab-notifications/url
+            send_resolved: true

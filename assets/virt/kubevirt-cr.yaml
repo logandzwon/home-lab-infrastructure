@@ -1,0 +1,35 @@
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  namespace: kubevirt
+spec:
+  monitorNamespace: monitoring
+  serviceMonitorNamespace: monitoring
+  monitorAccount: lab-kube-prometheus-stack-prometheus
+  certificateRotateStrategy: {}
+
+  configuration:
+    developerConfiguration:
+      featureGates: []
+    imagePullPolicy: IfNotPresent
+
+  customizeComponents:
+    patches:
+      # KV-001: Correct upstream export proxy anti-affinity.
+      # Introduced locally on 2026-12-13.
+      # Review before every KubeVirt upgrade.
+      - resourceName: virt-exportproxy
+        resourceType: Deployment
+        type: json
+        patch: |-
+          [
+            {
+              "op": "replace",
+              "path": "/spec/template/spec/affinity/podAntiAffinity/preferredDuringSchedulingIgnoredDuringExecution/0/podAffinityTerm/labelSelector/matchExpressions/0/values/0",
+              "value": "virt-exportproxy"
+            }
+          ]
+
+  imagePullPolicy: IfNotPresent
+  workloadUpdateStrategy: {}

@@ -1,0 +1,41 @@
+replicas: {{ metrics_server_replicas }}
+
+apiService:
+  create: true
+  insecureSkipTLSVerify: false
+
+tls:
+  type: cert-manager
+  certManager:
+    addInjectorAnnotations: true
+    duration: 2160h
+    renewBefore: 360h
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+nodeSelector:
+  "{{ node_power_label }}": always-on
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: metrics-server
+          topologyKey: kubernetes.io/hostname
+
+metrics:
+  enabled: true
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 200Mi

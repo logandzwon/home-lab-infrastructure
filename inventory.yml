@@ -1,0 +1,45 @@
+all:
+  children:
+    primary_controller:
+      hosts:
+        casablanca:
+    cluster:
+      vars:
+        ansible_user: docker
+      children:
+        controllers:
+          hosts:
+               casablanca:
+                 ansible_host: 10.0.40.11
+                 wol_mac: "e4:54:e8:d2:59:10"
+                 ceph_devices:
+                   - /dev/disk/by-id/ata-ST2000DM001-9YN164_Z1E05TBW
+               corregidor:
+                 ansible_host: 10.0.40.12
+                 wol_mac: "e4:54:e8:d5:59:37"
+                 ceph_devices:
+                   - /dev/disk/by-id/ata-ST2000DM001-1ER164_W4Z14NY0
+               cape-esperance:
+                 ansible_host: 10.0.40.13
+                 wol_mac: "e4:54:e8:c3:0c:9d"
+                 ceph_devices:
+                   - /dev/disk/by-id/ata-APPLE_HDD_ST2000DM001_W1E51WWK
+        gpu_workers:
+          hosts:
+            constitution:
+              ansible_host: 10.0.40.21
+              wol_mac: "b0:6e:bf:2e:8f:c9"
+        workers:
+          hosts:
+            wasp:
+              ansible_host: 10.0.40.31
+              wol_mac: "40:b0:34:47:6f:39"
+            weasel:
+              ansible_host: 10.0.40.32
+              wol_mac: "3c:52:82:59:c9:d4"
+            wild-cat:
+              ansible_host: 10.0.40.33
+              wol_mac: "3c:52:82:59:c7:c7"
+          children:
+            gpu_workers:
+              hosts: {}

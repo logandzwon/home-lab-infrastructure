@@ -1,0 +1,87 @@
+deployment:
+  enabled: true
+  kind: Deployment
+  replicas: 1
+nodeSelector:
+  kubernetes.io/os: linux
+  node-role.kubernetes.io/control-plane: ""
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: {{ node_power_label }}
+              operator: In
+              values:
+                - always-on
+hostNetwork: false
+ingressClass:
+  enabled: true
+  isDefaultClass: false
+providers:
+  kubernetesCRD:
+    enabled: true
+    allowCrossNamespace: false
+  kubernetesIngress:
+    enabled: true
+    ingressClass: traefik
+  kubernetesGateway:
+    enabled: true
+gatewayClass:
+  enabled: true
+gateway:
+  enabled: true
+  listeners:
+    web:
+      port: 8000
+      protocol: HTTP
+      namespacePolicy:
+        from: All
+service:
+  enabled: true
+  annotations:
+    metallb.io/address-pool: static-vips
+    metallb.io/loadBalancerIPs: "{{ internal_ingress_vip }}"
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+    expose:
+      default: true
+  websecure:
+    port: 8443
+    exposedPort: 443
+    expose:
+      default: true
+ingressRoute:
+  dashboard:
+    enabled: false
+log:
+  level: INFO
+accessLog:
+  enabled: true
+metrics:
+  prometheus:
+    enabled: true
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+persistence:
+  enabled: false
+additionalArguments:
+  - "--entrypoints.web.http.aliasheadersstrategy=reject"
+  - "--entrypoints.websecure.http.aliasheadersstrategy=reject"
+  - "--entrypoints.metrics.http.aliasheadersstrategy=reject"
+  - "--entrypoints.traefik.http.aliasheadersstrategy=reject"
+  - "--providers.kubernetescrd.safenaming=true"
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

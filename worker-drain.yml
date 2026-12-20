@@ -1,0 +1,10 @@
+---
+- name: Drain selected workers
+  hosts: workers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: worker-drain-tasks.yml

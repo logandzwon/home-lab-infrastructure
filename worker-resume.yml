@@ -1,0 +1,17 @@
+---
+- name: Return selected workers to service
+  hosts: workers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - name: Validate worker lifecycle target
+      assert:
+        that:
+          - ansible_limit is defined
+          - "'workers' in group_names"
+          - "'controllers' not in group_names"
+
+    - import_tasks: worker-resume-tasks.yml

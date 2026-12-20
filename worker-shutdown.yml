@@ -1,0 +1,15 @@
+---
+- name: Gracefully shut down selected workers
+  hosts: workers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: worker-drain-tasks.yml
+
+    - name: Power off drained worker
+      command: systemctl poweroff
+      async: 60
+      poll: 0

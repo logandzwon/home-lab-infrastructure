@@ -1,0 +1,29 @@
+- name: Install Argo CD GitOps platform
+  tags: [argocd]
+  include_tasks:
+    file: step.yml
+    apply:
+      tags: [argocd]
+  loop:
+    - helm upgrade --install argocd charts/argo-cd-10.20.12.tgz -n argocd --create-namespace -f platform/argocd/values.yaml --wait --timeout 10m
+    - kubectl apply -f platform/argocd/httproute.yaml
+
+- name: Register the Argo CD workloads repository
+  tags: [argocd]
+  command:
+    cmd: kubectl apply --server-side --field-manager=lab-argocd -f -
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: home-lab-workloads
+        namespace: argocd
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      type: Opaque
+      data:
+        type: {{ 'git' | b64encode }}
+        name: {{ argocd_repository_name | b64encode }}
+        url: {{ argocd_repository_url | b64encode }}
+        sshPrivateKey: {{ lookup('file', argocd_repository_key, rstrip=false) | b64encode }}
+  no_log: true

@@ -1,0 +1,52 @@
+- name: Prepare Ubuntu controllers
+  hosts: controllers
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - name: Confirm DNS inputs before preparing hosts
+      assert:
+        that: lookup('env', item) | length > 0
+        fail_msg: "Set {{ item }} on the Ansible control machine."
+      loop: [CF_ACME_TOKEN, CF_DNS_TOKEN, UNIFI_API_KEY]
+      run_once: true
+    - import_tasks: host.yml
+
+- name: Initialize the first control plane
+  hosts: primary_controller
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Check bootstrap state
+      stat:
+        path: /etc/kubernetes/admin.conf
+      register: admin
+    - name: Bootstrap with temporary super-admin VIP credentials
+      when: not admin.stat.exists
+      block:
+        - template:
+            src: kubeadm.yaml
+            dest: /root/kubeadm.yaml
+            mode: '0600'
+        - file:
+            path: /etc/kubernetes/manifests
+            state: directory
+        - template:
+            src: kube-vip-init.yaml
+            dest: /etc/kubernetes/manifests/kube-vip.yaml
+            mode: '0600'
+        - command: kubeadm init --config /root/kubeadm.yaml --skip-token-print
+          no_log: true
+    - import_tasks: vip.yml
+
+- name: Join additional controllers
+  hosts: controllers:!primary_controller
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - import_tasks: join.yml
+    - import_tasks: vip.yml
+      when: "'controllers' in group_names"
+
+- import_playbook: platform.yml

@@ -1,0 +1,42 @@
+---
+- name: Permanently remove selected workers
+  hosts: workers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - name: Require explicit removal authorization
+      assert:
+        that:
+          - ansible_limit is defined
+          - "'workers' in group_names"
+          - "'controllers' not in group_names"
+          - confirm_worker_removal | default(false) | bool
+        fail_msg: >-
+          Select workers using --limit and explicitly authorize
+          removal with -e confirm_worker_removal=true.
+
+    - import_tasks: worker-drain-tasks.yml
+
+    - name: Reset Kubernetes membership
+      command: kubeadm reset --force
+
+    - name: Stop and disable kubelet
+      systemd_service:
+        name: kubelet
+        state: stopped
+        enabled: false
+
+    - name: Remove residual CNI configuration
+      file:
+        path: /etc/cni/net.d
+        state: absent
+
+    - name: Delete Kubernetes Node object
+      command: >-
+        kubectl --kubeconfig=/etc/kubernetes/admin.conf
+        delete node {{ inventory_hostname }}
+        --ignore-not-found=true
+      delegate_to: "{{ primary }}"

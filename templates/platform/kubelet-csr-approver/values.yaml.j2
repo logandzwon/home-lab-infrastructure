@@ -1,0 +1,43 @@
+providerRegex: {{ kubelet_csr_provider_regex | to_json }}
+maxExpirationSeconds: "{{ kubelet_csr_max_expiration_seconds }}"
+
+bypassDnsResolution: false
+bypassHostnameCheck: false
+allowedDnsNames: 1
+ignoreNonSystemNode: true
+skipDenyStep: false
+
+providerIpPrefixes:
+{{ kubelet_csr_ip_prefixes | to_nice_yaml(indent=2) | indent(2, true) }}
+
+leaderElection: true
+replicas: {{ kubelet_csr_approver_replicas }}
+
+priorityClassName: system-cluster-critical
+
+nodeSelector:
+  "{{ node_power_label }}": always-on
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kubelet-csr-approver
+          topologyKey: kubernetes.io/hostname
+
+metrics:
+  enable: true
+  serviceMonitor:
+    enabled: true
+    interval: 30s
+
+resources:
+  requests:
+    memory: 64Mi
+    cpu: 100m
+  limits:
+    memory: 128Mi
+    cpu: 500m

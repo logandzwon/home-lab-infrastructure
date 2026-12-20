@@ -1,0 +1,80 @@
+fullnameOverride: external-dns-unifi
+image:
+  repository: registry.k8s.io/external-dns/external-dns
+  tag: v0.24.0
+replicaCount: 1
+logLevel: info
+logFormat: text
+interval: 1m
+triggerLoopOnEvent: true
+sources:
+  - gateway-httproute
+  - service
+policy: upsert-only
+registry: txt
+txtOwnerId: {{ external_dns_internal_owner_id }}
+txtPrefix: external-dns-
+domainFilters:
+  - {{ public_domain }}
+  - dzwonkowski.world
+annotationFilter: {{ dns_annotation_prefix }}/internal=true
+managedRecordTypes:
+  - A
+extraArgs:
+  annotation-prefix: {{ external_dns_internal_annotation_prefix }}
+provider:
+  name: webhook
+  webhook:
+    image:
+      repository: ghcr.io/home-operations/external-dns-unifi-webhook
+      tag: "0.11.0"
+      pullPolicy: IfNotPresent
+    env:
+      - name: UNIFI_HOST
+        value: "{{ unifi_api_url }}"
+      - name: UNIFI_SITE
+        value: "default"
+      - name: UNIFI_SKIP_TLS_VERIFY
+        value: "false"
+      - name: UNIFI_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: unifi-dns-secret
+            key: UNIFI_API_KEY
+      - name: UNIFI_REQUEST_TIMEOUT
+        value: "4s"
+      - name: LOG_LEVEL
+        value: "info"
+      - name: LOG_FORMAT
+        value: "text"
+    livenessProbe:
+      httpGet:
+        path: /healthz
+        port: http-webhook
+      initialDelaySeconds: 10
+      timeoutSeconds: 5
+    readinessProbe:
+      httpGet:
+        path: /readyz
+        port: http-webhook
+      initialDelaySeconds: 10
+      timeoutSeconds: 5
+serviceMonitor:
+  enabled: false
+nodeSelector:
+  kubernetes.io/os: linux
+  node-role.kubernetes.io/control-plane: ""
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: {{ node_power_label }}
+              operator: In
+              values:
+                - always-on
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule

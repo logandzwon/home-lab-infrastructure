@@ -1,0 +1,64 @@
+# Argo CD
+# Chart: 10.20.12
+# Application: v3.6.6
+
+global:
+  domain: argocd.{{ internal_domain }}
+  nodeSelector:
+    kubernetes.io/os: linux
+    {{ node_power_label }}: always-on
+
+configs:
+  params:
+    server.insecure: true
+  cm:
+    admin.enabled: "true"
+
+controller:
+  replicas: 1
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+server:
+  replicas: 2
+  ingress:
+    enabled: false
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+repoServer:
+  replicas: 2
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+redis:
+  enabled: true
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+redis-ha:
+  enabled: false
+
+applicationSet:
+  replicas: 1
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+commitServer:
+  enabled: false

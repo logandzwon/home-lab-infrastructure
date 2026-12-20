@@ -1,0 +1,131 @@
+# Cluster configuration - cluster_name must be all lowercase
+primary: "{{ groups['primary_controller'] | first }}"
+lab_root: /root/kubernetes_root
+cluster_name: myk8s
+
+# Kubernetes software
+kubernetes_version: "1.36.8"
+kubernetes_minor_version: "{{ kubernetes_version.split('.')[:2] | join('.') }}"
+kubernetes_package_version: "{{ kubernetes_version }}-1.1"
+
+# Host networking
+management_subnet: 10.0.40.0/24
+management_gateway: 10.0.40.1
+management_mtu: 9000
+default_route_mtu: 1500
+
+# Kubernetes networking
+kubernetes_dns_domain: cluster.local
+kubernetes_pod_subnet: 10.244.0.0/16
+kubernetes_service_subnet: 10.96.0.0/12
+
+# DNS configuration
+public_domain: rachelleela.com
+internal_domain: "k8s.{{ public_domain }}"
+dns_annotation_prefix: "dns.{{ public_domain }}"
+unifi_api_url: "https://udm-home.{{ public_domain }}"
+public_dns_target: "home.{{ public_domain }}"
+
+# Kubernetes API
+kubernetes_api_vip: 10.0.40.200
+kubernetes_api_hostname: "k8s-api.{{ internal_domain }}"
+kubernetes_api_port: 6443
+kubernetes_api_endpoint: "{{ kubernetes_api_hostname }}:{{ kubernetes_api_port }}"
+
+# Ingress networking
+internal_ingress_vip: 10.0.40.100
+external_ingress_vip: 10.0.40.101
+
+# MetalLB address pools
+metallb_static_pool: 10.0.40.100-10.0.40.149
+metallb_dynamic_pool: 10.0.40.150-10.0.40.199
+
+node_label_prefix: "{{ cluster_name }}.node"
+node_power_label: "{{ node_label_prefix }}/power"
+node_gpu_label: "{{ node_label_prefix }}/gpu"
+
+# Host networking
+configure_netplan: true
+
+
+# DNS management
+dns_policy: sync
+
+# Monitoring
+alertmanager_webhook_enabled: false
+
+# Safety interlocks
+allow_new_osds: false
+allow_firmware_upgrade: false
+
+# Ceph storage policy
+ceph_encrypted: true
+ceph_osds_per_device: 1
+ceph_replica_size: 3
+ceph_min_replica_size: 2
+
+# Generated configuration
+ceph_layout: "{{ lookup('template', playbook_dir ~ '/templates/ceph/layout.yaml.j2') | from_yaml }}"
+
+# Kubelet serving certificate approval
+kubelet_csr_provider_regex: "^({{ groups['cluster'] | map('regex_escape') | join('|') }})$"
+kubelet_csr_ip_prefixes:
+  - "{{ management_subnet }}"
+kubelet_csr_max_expiration_seconds: "31708800"
+kubelet_csr_approver_replicas: 2
+metrics_server_replicas: 2
+
+# templates
+platform_templates:
+  - platform/argocd/httproute.yaml
+  - platform/argocd/values.yaml
+  - platform/kubelet-csr-approver/values.yaml
+  - platform/metrics-server/values.yaml
+  - platform/cert-manager/values.yaml
+  - platform/cloudflare.yaml
+  - platform/traefik-external/values.yaml
+  - platform/metallb/values.yaml
+  - platform/external-dns-unifi/values.yaml
+  - platform/cilium/values.yaml
+  - platform/traefik/values.yaml
+  - platform/headlamp/values.yaml
+  - ceph/dashboard-certificate.yaml
+  - ceph/dashboard-backend-tls-policy.yaml
+  - dashboards.yaml
+  - monitoring.yaml
+  - platform/cert-manager/clusterissuer-production.yaml
+  - platform/cert-manager/clusterissuer-staging.yaml
+  - platform/cert-manager/wildcard-production.yaml
+  - platform/cert-manager/apps-wildcard-production.yaml
+  - platform/traefik-external/values-dns.yaml
+  - platform/traefik-external/certificate.yaml
+  - platform/metallb/address-pools.yaml
+  - platform/traefik/https-redirect.yaml
+  - platform/traefik/values-tls.yaml
+  - platform/headlamp/httproute.yaml
+
+# ExternalDNS ownership
+external_dns_public_owner_id: k8s-rachelleela-public
+external_dns_internal_owner_id: k8s-rachelleela-internal
+external_dns_internal_annotation_prefix: "external-dns-internal.{{ public_domain }}/"
+
+# System storage layout
+system_volume_group: ubuntu-vg
+
+# Kubernetes bootstrap image
+kube_vip_image: ghcr.io/kube-vip/kube-vip:v1.2.3
+
+# Monitoring storage and retention
+prometheus_retention: 15d
+prometheus_retention_size: 32GB
+prometheus_storage_size: 40Gi
+alertmanager_storage_size: 2Gi
+grafana_storage_size: 5Gi
+
+# Public ingress authorization
+public_access_label: "{{ cluster_name }}.network/public-access"
+
+# Argo CD GitOps repository
+argocd_repository_url: git@github.com:logandzwon/home-lab-Argo-CD.git
+argocd_repository_name: home-lab-workloads
+argocd_repository_key: "{{ lookup('env', 'HOME') }}/Documents/Lab/secrets/argocd/github-deploy-key"

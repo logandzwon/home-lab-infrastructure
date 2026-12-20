@@ -1,0 +1,227 @@
+- assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.default_ipv4.address == ansible_host
+      - ansible_facts.architecture == 'x86_64'
+- hostname:
+    name: "{{ inventory_hostname }}"
+- lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ inventory_hostname }}"
+- name: Verify bootstrap DNS
+  command: getent ahostsv4 {{ kubernetes_api_hostname }}
+  register: dns
+  failed_when: dns.rc != 0 or kubernetes_api_vip not in dns.stdout.split()
+  changed_when: false
+- name: Apply optional management network configuration on a DHCP host
+  when: configure_netplan | bool
+  block:
+    - copy:
+        dest: /etc/netplan/99-lab.yaml
+        mode: '0600'
+        content: |
+          network:
+            version: 2
+            ethernets:
+              {{ ansible_facts.default_ipv4.interface }}:
+                dhcp4: true
+                dhcp6: false
+                wakeonlan: true
+                link-local: []
+                accept-ra: false
+                mtu: {{ management_mtu }}
+                dhcp4-overrides: {use-mtu: false, use-routes: false}
+                routes: [{to: default, via: {{ management_gateway }}, metric: 100, mtu: {{ default_route_mtu }}}]
+      register: net
+    - name: Validate Netplan configuration
+      command: netplan generate
+      changed_when: false
+
+    - name: Apply changed Netplan configuration
+      command: netplan apply
+      when: net.changed
+
+    - name: Confirm management connectivity
+      wait_for_connection:
+        timeout: 60
+      when: net.changed
+- apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name: [dialog, curl, wget, ca-certificates, gnupg, apt-transport-https, jq, git, vim, bash-completion, conntrack, ipset, ipvsadm, ethtool, tcpdump, dnsutils, nfs-common, open-iscsi, fwupd, htop, unattended-upgrades, lvm2, cryptsetup, smartmontools, lm-sensors, linux-firmware, intel-gpu-tools, vainfo, libva2, intel-media-va-driver, update-notifier-common]
+- copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: Discover root filesystem device
+  command: findmnt -n -o SOURCE /
+  register: root_device
+  changed_when: false
+
+- name: Discover root logical volume identity
+  command: "lvs --noheadings -o vg_name,lv_name {{ root_device.stdout }}"
+  register: root_lv
+  changed_when: false
+
+- name: Validate root volume group
+  assert:
+    that:
+      - root_lv.stdout.split() | length == 2
+      - root_lv.stdout.split()[0] == system_volume_group
+
+- name: Ensure root logical volume meets minimum size
+  community.general.lvol:
+    vg: "{{ root_lv.stdout.split()[0] }}"
+    lv: "{{ root_lv.stdout.split()[1] }}"
+    size: "{{ root_lv_size }}"
+    shrink: false
+    resizefs: true
+
+- name: Ensure dedicated system volumes exist
+  include_tasks: lv.yml
+  loop: "{{ ['containerd','etcd'] if 'controllers' in group_names else ['containerd'] }}"
+
+- command: swapoff -a
+  when: ansible_facts.swaptotal_mb > 0
+
+- replace:
+    path: /etc/fstab
+    regexp: '^([^#\s]\S*\s+\S+\s+swap\s+.*)$'
+    replace: '# \1'
+
+- copy:
+    dest: /etc/modules-load.d/kubernetes.conf
+    content: |
+      overlay
+      br_netfilter
+      rbd
+      ceph
+- command: modprobe {{ item }}
+  loop: [overlay, br_netfilter, rbd, ceph]
+  changed_when: false
+- copy:
+    dest: /etc/sysctl.d/99-kubernetes.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward = 1
+      net.ipv6.conf.default.accept_ra = 0
+      net.ipv6.conf.default.autoconf = 0
+      net.ipv6.conf.all.accept_ra = 0
+      net.ipv6.conf.all.autoconf = 0
+      net.ipv6.conf.lo.disable_ipv6 = 0
+      net.ipv6.conf.{{ ansible_facts.default_ipv4.interface }}.disable_ipv6 = 1
+- command: sysctl -p /etc/sysctl.d/99-kubernetes.conf
+  changed_when: false
+- apt:
+    name: containerd
+- file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [/etc/containerd, /etc/apt/keyrings]
+- name: Require containerd with OCI image volume support
+  command: containerd --version
+  register: runtime_version
+  changed_when: false
+  failed_when: (runtime_version.stdout.split()[2] | regex_replace('^v', '')) is version('2.2.0', '<')
+- name: Configure the containerd 2.x CRI runtime with systemd cgroups
+  copy:
+    dest: /etc/containerd/config.toml
+    content: |
+      version = 3
+      [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc]
+        runtime_type = "io.containerd.runc.v2"
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runc.options]
+          SystemdCgroup = true
+  register: runtime
+- systemd_service:
+    name: containerd
+    enabled: true
+    state: "{{ 'restarted' if runtime.changed else 'started' }}"
+- get_url:
+    url: "{{ item.url }}"
+    dest: "/etc/apt/keyrings/{{ item.name }}.asc"
+    mode: '0644'
+  loop:
+    - {name: kubernetes, url: 'https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/Release.key'}
+    - {name: helm, url: 'https://packages.buildkite.com/helm-linux/helm-debian/gpgkey'}
+- name: Configure Kubernetes APT repository
+  copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/ /
+- name: Configure Helm APT repository
+  copy:
+    dest: /etc/apt/sources.list.d/helm.sources
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      Types: deb
+      URIs: https://packages.buildkite.com/helm-linux/helm-debian/any/
+      Suites: any
+      Components: main
+      Signed-By: /etc/apt/keyrings/helm.asc
+
+- apt:
+    update_cache: true
+    name:
+      - helm
+      - "kubeadm={{ kubernetes_package_version }}"
+      - "kubectl={{ kubernetes_package_version }}"
+      - "kubelet={{ kubernetes_package_version }}"
+      - cri-tools
+      - kubernetes-cni
+
+- command: apt-mark hold kubeadm kubelet kubectl cri-tools kubernetes-cni
+  register: holds
+  changed_when: "'set on hold' in holds.stdout"
+
+- copy:
+    dest: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: unix:///run/containerd/containerd.sock
+      image-endpoint: unix:///run/containerd/containerd.sock
+      timeout: 10
+      debug: false
+
+- systemd_service:
+    name: kubelet
+    enabled: true
+    state: started
+
+- name: Verify CRI before bootstrap
+  command: crictl info
+  changed_when: false
+
+- import_tasks: sensors.yml
+
+- name: Refresh vendor firmware metadata
+  command: fwupdmgr refresh
+  register: firmware_refresh
+  failed_when: firmware_refresh.rc not in [0, 2]
+  changed_when: false
+
+- name: Discover firmware devices
+  command: fwupdmgr get-devices
+  changed_when: false
+
+- name: Check available firmware updates
+  command: fwupdmgr get-updates
+  register: firmware_updates
+  failed_when: firmware_updates.rc not in [0, 2]
+  changed_when: false
+
+- name: Apply vendor firmware when explicitly authorized
+  command: fwupdmgr update --assume-yes --no-reboot-check
+  register: firmware
+  failed_when: firmware.rc not in [0, 2]
+  changed_when: firmware.rc == 0
+  when: allow_firmware_upgrade | bool

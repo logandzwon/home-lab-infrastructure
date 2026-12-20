@@ -1,0 +1,63 @@
+- name: Exercise temporary RBD and shared CephFS claims
+  hosts: primary_controller
+  gather_facts: false
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - name: Allocate a unique test namespace
+      command:
+        cmd: kubectl create -f - -o name
+        stdin: |
+          apiVersion: v1
+          kind: Namespace
+          metadata: {generateName: lab-smoke-}
+      register: created
+    - name: Exercise two different controllers
+      vars:
+        ns: "{{ created.stdout.split('/')[1] }}"
+        secondary: "{{ groups['controllers'] | difference([primary]) | sort | first }}"
+      block:
+        - command:
+            cmd: kubectl -n {{ ns }} create -f -
+            stdin: |
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata: {name: {{ item.name }}}
+              spec:
+                accessModes: [{{ item.mode }}]
+                storageClassName: {{ item.name }}
+                resources: {requests: {storage: 1Gi}}
+          loop:
+            - {name: ceph-fs, mode: ReadWriteMany}
+            - {name: ceph-rbd, mode: ReadWriteOnce}
+        - command:
+            cmd: kubectl -n {{ ns }} create -f -
+            stdin: |
+              apiVersion: v1
+              kind: Pod
+              metadata: {name: {{ item }}}
+              spec:
+                nodeSelector: {kubernetes.io/hostname: {{ item }}}
+                containers:
+                  - name: probe
+                    image: busybox:1.37
+                    command: [sleep, "1800"]
+                    volumeMounts:
+                      - {name: fs, mountPath: /fs}
+              {% if item == primary %}
+                      - {name: block, mountPath: /block}
+              {% endif %}
+                volumes:
+                  - {name: fs, persistentVolumeClaim: {claimName: ceph-fs}}
+              {% if item == primary %}
+                  - {name: block, persistentVolumeClaim: {claimName: ceph-rbd}}
+              {% endif %}
+          loop: "{{ [primary, secondary] }}"
+        - command: kubectl -n {{ ns }} wait pods --all --for=condition=Ready --timeout=8m
+        - command: kubectl -n {{ ns }} exec {{ primary }} -- sh -ec 'echo {{ ns }} >/block/test && cp /block/test /fs/test'
+        - command: kubectl -n {{ ns }} exec {{ secondary }} -- cat /fs/test
+          register: readback
+          failed_when: readback.rc != 0 or readback.stdout != ns
+      always:
+        - command: kubectl delete {{ created.stdout }} --wait=false

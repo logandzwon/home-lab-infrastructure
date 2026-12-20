@@ -1,0 +1,195 @@
+- name: Deploy the lab through the primary API
+  hosts: primary_controller
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  module_defaults:
+    ansible.builtin.command:
+      chdir: "{{ lab_root }}"
+    ansible.builtin.shell:
+      chdir: "{{ lab_root }}"
+      executable: /bin/bash
+  tasks:
+    - name: Check DNS credentials supplied by the Ansible controller
+      assert:
+        that:
+          - lookup('env', item) | length > 0
+        fail_msg: "Missing {{ item }}"
+      loop: [CF_ACME_TOKEN, CF_DNS_TOKEN, UNIFI_API_KEY]
+
+    - assert:
+        that:
+          - dns_policy in ['upsert-only', 'sync']
+          - ceph_layout | map(attribute='name') | sort == groups.controllers | sort
+          - ceph_layout | length == 3
+          - ceph_layout | map(attribute='devices') | flatten | map(attribute='name') | unique | length == 3
+
+    - tags: [argocd]
+      file:
+        path: "{{ lab_root }}"
+        state: directory
+        mode: '0700'
+
+    - tags: [argocd]
+      copy:
+        src: assets/
+        dest: "{{ lab_root }}/"
+
+    - tags: [argocd]
+      command: sha256sum -c SHA256SUMS
+      changed_when: false
+
+    - name: Create platform template destination directories
+      tags: [argocd]
+      file:
+        path: "{{ lab_root }}/{{ item | dirname }}"
+        state: directory
+        mode: '0700'
+      loop: "{{ platform_templates }}"
+
+    - name: Render platform configuration
+      tags: [argocd]
+      template:
+        src: "templates/{{ item }}.j2"
+        dest: "{{ lab_root }}/{{ item }}"
+        mode: '0600'
+      loop: "{{ platform_templates }}"
+
+    - name: Verify cluster membership before making changes
+      command: kubectl get nodes -o json
+      register: members
+      changed_when: false
+
+    - name: Identify registered Kubernetes nodes
+      set_fact:
+        registered_nodes: "{{ (members.stdout | from_json)['items'] | map(attribute='metadata.name') | list }}"
+
+    - name: Validate mandatory and optional cluster membership
+      assert:
+        that:
+          - groups.controllers | difference(registered_nodes) | length == 0
+          - registered_nodes | difference(groups.cluster) | length == 0
+        fail_msg: >-
+          Missing controllers: {{ groups.controllers | difference(registered_nodes) }}.
+          Unknown nodes: {{ registered_nodes | difference(groups.cluster) }}.
+
+    - name: Allow workloads and MetalLB on all controllers
+      shell: |
+        set -euo pipefail
+        if kubectl get node {{ item }} -o json | jq -e 'any(.spec.taints[]?; .key=="node-role.kubernetes.io/control-plane" and .effect=="NoSchedule")' >/dev/null; then
+          kubectl taint node {{ item }} node-role.kubernetes.io/control-plane:NoSchedule-
+        fi
+        kubectl label node {{ item }} {{ node_power_label }}=always-on node.kubernetes.io/exclude-from-external-load-balancers- --overwrite
+      loop: "{{ groups.controllers }}"
+
+    - command: kubectl label node {{ item }} node-role.kubernetes.io/worker= {{ node_power_label }}=on-demand --overwrite
+      loop: "{{ groups.get('workers', []) | intersect(registered_nodes) | sort }}"
+    - command: kubectl label node {{ item }} {{ node_gpu_label }}=true --overwrite
+      loop: "{{ groups.get('gpu_workers', []) | intersect(registered_nodes) | sort }}"
+    - name: Enable webhook delivery when configured
+      when: alertmanager_webhook_enabled | bool
+      block:
+        - assert:
+            that: lookup('env', 'ALERT_WEBHOOK_URL').startswith('https://')
+            fail_msg: Set ALERT_WEBHOOK_URL to an HTTPS Alertmanager receiver.
+        - shell: kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+        - command:
+            cmd: kubectl apply --server-side -f -
+            stdin: |
+              apiVersion: v1
+              kind: Secret
+              metadata: {name: lab-notifications, namespace: monitoring}
+              data:
+                url: {{ lookup('env','ALERT_WEBHOOK_URL') | b64encode }}
+          no_log: true
+    - name: Install Cilium, Gateway API and monitoring CRDs
+      include_tasks: step.yml
+      loop:
+        - helm upgrade --install cilium charts/cilium-1.20.5.tgz -n kube-system -f platform/cilium/values.yaml --wait --timeout 12m
+        - kubectl wait node {{ groups.controllers | join(' ') }} --for=condition=Ready --timeout=5m
+        - kubectl -n kube-system rollout status deployment/coredns --timeout=5m
+        - kubectl apply --server-side -f platform/gateway.yaml
+        - kubectl wait --for=condition=Established crd/httproutes.gateway.networking.k8s.io --timeout=2m
+        - kubectl apply --server-side -f prometheus-crds.yaml
+        - kubectl wait --for=condition=Established crd/servicemonitors.monitoring.coreos.com --timeout=2m
+        - kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com --timeout=2m
+        - kubectl wait --for=condition=Established crd/prometheusrules.monitoring.coreos.com --timeout=2m
+        - helm upgrade --install cert-manager charts/cert-manager-v1.21.3.tgz -n cert-manager --create-namespace -f platform/cert-manager/values.yaml --set prometheus.servicemonitor.enabled=true --wait
+        - helm upgrade --install kubelet-csr-approver charts/kubelet-csr-approver-1.2.16.tgz -n kube-system -f platform/kubelet-csr-approver/values.yaml --wait --timeout 5m
+
+- import_playbook: kubelet-tls.yml
+
+- name: Deploy remaining platform services
+  hosts: primary_controller
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  module_defaults:
+    ansible.builtin.command:
+      chdir: "{{ lab_root }}"
+    ansible.builtin.shell:
+      chdir: "{{ lab_root }}"
+      executable: /bin/bash
+  tasks:
+    - name: Install Metrics Server and MetalLB
+      include_tasks: step.yml
+      loop:
+        - helm upgrade --install metrics-server charts/metrics-server-3.14.0.tgz -n kube-system -f platform/metrics-server/values.yaml --wait --timeout 5m
+        - kubectl wait apiservice/v1beta1.metrics.k8s.io --for=condition=Available --timeout=3m
+        - helm upgrade --install metallb charts/metallb-0.16.2.tgz -n metallb-system --create-namespace -f platform/metallb/values.yaml --wait
+        - kubectl apply -f platform/metallb/address-pools.yaml
+
+    - name: Create isolated namespaces
+      shell: kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
+      loop: [traefik, traefik-external, external-dns, rook-ceph]
+
+    - name: Send provider keys only via standard input
+      command:
+        cmd: kubectl apply --server-side --field-manager=lab-dns -f -
+        stdin: |
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: {{ item.name }}, namespace: {{ item.ns }}}
+          data:
+            {{ item.key }}: {{ lookup('env', item.env) | b64encode }}
+      no_log: true
+      loop:
+        - {ns: cert-manager, name: cloudflare-api-token, key: api-token, env: CF_ACME_TOKEN}
+        - {ns: external-dns, name: cloudflare-api-token, key: api-token, env: CF_DNS_TOKEN}
+        - {ns: external-dns, name: unifi-dns-secret, key: UNIFI_API_KEY, env: UNIFI_API_KEY}
+    - name: Issue production certificates and configure the two gateways
+      include_tasks: step.yml
+      loop:
+        - kubectl apply -f platform/cert-manager/clusterissuer-staging.yaml -f platform/cert-manager/clusterissuer-production.yaml
+        - kubectl apply -f platform/cert-manager/wildcard-production.yaml -f platform/cert-manager/apps-wildcard-production.yaml -f platform/traefik-external/certificate.yaml -f ceph/dashboard-certificate.yaml
+        - kubectl -n traefik wait --for=condition=Ready certificate/k8s-wildcard-production certificate/apps-wildcard-production --timeout=15m
+        - kubectl -n traefik-external wait --for=condition=Ready certificate/apps-wildcard-production --timeout=15m
+        - kubectl -n rook-ceph wait --for=condition=Ready certificate/ceph-dashboard-backend --timeout=15m
+        - helm upgrade --install traefik charts/traefik-43.2.0.tgz -n traefik -f platform/traefik/values.yaml -f platform/traefik/values-tls.yaml --wait
+        - helm upgrade --install traefik-external charts/traefik-43.2.0.tgz -n traefik-external -f platform/traefik-external/values.yaml -f platform/traefik-external/values-dns.yaml --skip-crds --wait
+        - kubectl apply -f platform/traefik/https-redirect.yaml
+        - helm upgrade --install external-dns-unifi platform/external-dns-1.24.0.tgz -n external-dns -f platform/external-dns-unifi/values.yaml --set policy={{ dns_policy }} --wait
+        - helm upgrade --install external-dns-cloudflare platform/external-dns-1.24.0.tgz -n external-dns -f platform/cloudflare.yaml --set policy={{ dns_policy }} --wait
+    - import_tasks: storage.yml
+    - name: Install monitoring after persistent storage is available
+      include_tasks: step.yml
+      loop:
+        - helm upgrade --install lab charts/kube-prometheus-stack-96.8.2.tgz -n monitoring --create-namespace -f monitoring.yaml {{ '-f notify.yaml' if alertmanager_webhook_enabled | bool else '' }}
+        - kubectl -n monitoring rollout status deployment/lab-kube-prometheus-stack-operator --timeout=5m
+    - import_tasks: virtualization.yml
+    - import_tasks: argocd.yml
+      tags: [argocd]
+    - name: Verify monitoring and internal dashboards
+      include_tasks: step.yml
+      loop:
+        - kubectl apply -f dashboards.yaml
+        - kubectl -n monitoring rollout status deployment/lab-grafana --timeout=15m
+        - kubectl -n monitoring rollout status daemonset/lab-prometheus-node-exporter --timeout=5m
+        - kubectl -n monitoring rollout status statefulset/prometheus-lab-kube-prometheus-stack-prometheus --timeout=10m
+        - kubectl -n monitoring rollout status statefulset/alertmanager-lab-kube-prometheus-stack-alertmanager --timeout=5m
+        - kubectl -n traefik wait gateway/traefik-gateway --for=condition=Programmed --timeout=3m
+        - kubectl get httproutes -A

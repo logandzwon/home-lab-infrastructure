@@ -1,0 +1,43 @@
+---
+- name: Power on selected workers and return them to service
+  hosts: workers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - name: Validate worker lifecycle target
+      assert:
+        that:
+          - ansible_limit is defined
+          - "'workers' in group_names"
+          - "'controllers' not in group_names"
+          - wol_mac is defined
+          - wol_mac | default('') is match('^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+        fail_msg: "Explicitly select a worker with a valid wol_mac."
+
+    - name: Send Wake-on-LAN magic packet
+      command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket
+            import ipaddress
+            import sys
+
+            mac = bytes.fromhex(sys.argv[1].replace(':', ''))
+            broadcast = str(ipaddress.ip_network(sys.argv[2]).broadcast_address)
+            packet = b'\xff' * 6 + mac * 16
+
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sock.sendto(packet, (broadcast, 9))
+
+            print(f"Magic packet sent to {sys.argv[1]} via {broadcast}")
+          - "{{ wol_mac }}"
+          - "{{ management_subnet }}"
+      delegate_to: "{{ primary }}"
+
+    - import_tasks: worker-resume-tasks.yml

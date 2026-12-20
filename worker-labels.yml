@@ -1,0 +1,18 @@
+---
+- name: Assign worker role and power policy
+  command: >-
+    kubectl --kubeconfig=/etc/kubernetes/admin.conf
+    label node {{ inventory_hostname }}
+    node-role.kubernetes.io/worker=
+    {{ node_power_label }}=on-demand
+    --overwrite
+  delegate_to: "{{ primary }}"
+
+- name: Assign GPU worker label
+  command: >-
+    kubectl --kubeconfig=/etc/kubernetes/admin.conf
+    label node {{ inventory_hostname }}
+    {{ node_gpu_label }}=true
+    --overwrite
+  delegate_to: "{{ primary }}"
+  when: "'gpu_workers' in group_names"

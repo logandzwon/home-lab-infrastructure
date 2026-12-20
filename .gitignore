@@ -1,0 +1,13 @@
+# Secrets & local config
+.env
+.env.local
+secrets
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs & exceptions
+*.log

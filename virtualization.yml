@@ -1,0 +1,20 @@
+- command: kubectl get crd cdis.cdi.kubevirt.io --ignore-not-found -o name
+  register: cdi
+  changed_when: false
+- name: Bootstrap CDI once to preserve operator-owned CRD versions
+  command: kubectl apply --server-side -f virt/cdi-operator.yaml
+  when: cdi.stdout == ''
+- name: Enable disk imports, virtualization and the Headlamp OCI plugin
+  include_tasks: step.yml
+  loop:
+    - kubectl -n cdi rollout status deployment/cdi-operator --timeout=5m
+    - kubectl apply --server-side -f virt/cdi-cr.yaml
+    - kubectl wait cdi/cdi --for=condition=Available --timeout=10m
+    - kubectl apply --server-side -f virt/kubevirt-operator-v1.10.0.yaml
+    - kubectl -n kubevirt rollout status deployment/virt-operator --timeout=5m
+    - kubectl apply --server-side -f virt/kubevirt-cr.yaml
+    - kubectl -n kubevirt wait kubevirt/kubevirt --for=condition=Available --timeout=15m
+    - kubectl apply -f platform/headlamp/namespace.yaml -f platform/headlamp/rbac.yaml
+    - kubectl apply -f platform/headlamp/admin-rbac.yaml
+    - helm upgrade --install headlamp charts/headlamp-0.46.0.tgz -n headlamp -f platform/headlamp/values.yaml --wait
+    - kubectl apply -f platform/headlamp/httproute.yaml

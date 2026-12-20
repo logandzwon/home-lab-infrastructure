@@ -1,0 +1,34 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: static-vips
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ metallb_static_pool }}
+  autoAssign: false
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: dynamic-vips
+  namespace: metallb-system
+spec:
+  addresses:
+    - {{ metallb_dynamic_pool }}
+  autoAssign: true
+
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: vlan40-management
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - static-vips
+    - dynamic-vips
+  nodeSelectors:
+    - matchExpressions:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists

@@ -1,0 +1,42 @@
+---
+- name: Validate worker provisioning request
+  hosts: workers
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - name: Require explicit worker selection
+      assert:
+        that:
+          - ansible_limit is defined
+          - "'controllers' not in group_names"
+        fail_msg: "Select the workers to provision using --limit."
+
+- name: Prepare selected Ubuntu workers
+  hosts: workers
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: host.yml
+
+- name: Reconcile worker certificate authorization
+  hosts: workers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: csr-approver.yml
+
+- name: Join and configure selected workers
+  hosts: workers
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: join.yml
+    - import_tasks: worker-labels.yml
+    - import_tasks: kubelet-tls-node.yml

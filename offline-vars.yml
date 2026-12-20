@@ -1,0 +1,111 @@
+- connection: local
+  gather_facts: false
+  hosts: primary_controller
+  tasks:
+  - assert:
+      that:
+      - dns_policy in ['upsert-only', 'sync']
+      - ceph_layout | map(attribute='name') | sort == groups.controllers | sort
+      - ceph_layout | length == 3
+      - ceph_layout | map(attribute='devices') | flatten | map(attribute='name') |
+        unique | length == 3
+  - assert:
+      that:
+      - not policy.useAllDevices
+      - not policy.useAllNodes
+      - policy.config.encryptedDevice == 'true'
+      - item.devices | length == 1
+      - item.devices[0].name is match('^/dev/disk/by-id/ata-[A-Za-z0-9_.-]+$')
+      - item.keys() | list | sort == ['devices', 'name']
+    loop: '{{ ceph_layout }}'
+    name: Validate the storage policy before deploying Rook
+    vars:
+      policy: "{{ (lookup('template', playbook_dir ~ '/templates/ceph/cluster-values.yaml.j2') | from_yaml).cephClusterSpec.storage }}"
+
+  - name: Display generated Ceph disk layout
+    debug:
+      var: ceph_layout
+
+  - name: Validate generated Helm storage configuration
+    assert:
+      that:
+        - rendered.cephClusterSpec.storage.nodes == ceph_layout
+    vars:
+      rendered: "{{ lookup('template', playbook_dir ~ '/templates/ceph/cluster-values.yaml.j2') | from_yaml }}"
+
+  - debug:
+      msg: '{{ lookup(''template'',''templates/kube-vip.yaml'') | from_yaml | type_debug
+        }}'
+
+  - name: Generate offline Ceph Helm values
+    template:
+      src: templates/ceph/cluster-values.yaml.j2
+      dest: "{{ offline_ceph_values }}"
+      mode: '0600'
+    when: offline_ceph_values is defined
+
+  - name: Generate resolved offline variables
+    copy:
+      dest: "{{ offline_resolved_vars }}"
+      mode: '0600'
+      content: |
+        {{ {
+          'cluster_name': cluster_name,
+          'kubernetes_version': kubernetes_version,
+          'kubernetes_minor_version': kubernetes_minor_version,
+          'kubernetes_package_version': kubernetes_package_version,
+          'management_subnet': management_subnet,
+          'management_gateway': management_gateway,
+          'management_mtu': management_mtu,
+          'default_route_mtu': default_route_mtu,
+          'kubernetes_dns_domain': kubernetes_dns_domain,
+          'kubernetes_pod_subnet': kubernetes_pod_subnet,
+          'kubernetes_service_subnet': kubernetes_service_subnet,
+          'public_domain': public_domain,
+          'internal_domain': internal_domain,
+          'dns_annotation_prefix': dns_annotation_prefix,
+          'unifi_api_url': unifi_api_url,
+          'public_dns_target': public_dns_target,
+          'kubernetes_api_vip': kubernetes_api_vip,
+          'kubernetes_api_hostname': kubernetes_api_hostname,
+          'kubernetes_api_port': kubernetes_api_port,
+          'kubernetes_api_endpoint': kubernetes_api_endpoint,
+          'internal_ingress_vip': internal_ingress_vip,
+          'external_ingress_vip': external_ingress_vip,
+          'metallb_static_pool': metallb_static_pool,
+          'metallb_dynamic_pool': metallb_dynamic_pool,
+          'external_dns_public_owner_id': external_dns_public_owner_id,
+          'external_dns_internal_owner_id': external_dns_internal_owner_id,
+          'external_dns_internal_annotation_prefix': external_dns_internal_annotation_prefix,
+          'metrics_server_replicas': metrics_server_replicas,
+          'kubelet_csr_approver_replicas': kubelet_csr_approver_replicas,
+          'ceph_replica_size': ceph_replica_size,
+          'ceph_min_replica_size': ceph_min_replica_size,
+          'node_label_prefix': node_label_prefix,
+          'node_power_label': node_power_label,
+          'node_gpu_label': node_gpu_label,
+          'dns_policy': dns_policy,
+          'alertmanager_webhook_enabled': alertmanager_webhook_enabled | bool
+        } | to_nice_json }}
+    when: offline_resolved_vars is defined
+
+  - name: Create offline platform configuration directories
+    file:
+      path: "{{ offline_platform_root }}/{{ item | dirname }}"
+      state: directory
+      mode: '0700'
+    loop: "{{ platform_templates }}"
+    when: offline_platform_root is defined
+
+  - name: Render offline platform configuration
+    template:
+      src: "templates/{{ item }}.j2"
+      dest: "{{ offline_platform_root }}/{{ item }}"
+      mode: '0600'
+    loop: "{{ platform_templates }}"
+    when: offline_platform_root is defined
+
+  vars:
+    ansible_facts:
+      default_ipv4:
+        interface: enp1s0

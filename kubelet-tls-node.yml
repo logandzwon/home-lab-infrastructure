@@ -1,0 +1,43 @@
+---
+- name: Enable kubelet serving certificate bootstrapping
+  lineinfile:
+    path: /var/lib/kubelet/config.yaml
+    regexp: '^serverTLSBootstrap:'
+    line: 'serverTLSBootstrap: true'
+    backup: true
+  register: kubelet_tls
+
+- name: Enable kubelet client certificate rotation
+  lineinfile:
+    path: /var/lib/kubelet/config.yaml
+    regexp: '^rotateCertificates:'
+    line: 'rotateCertificates: true'
+    backup: true
+  register: kubelet_rotation
+
+- name: Restart kubelet when configuration changes
+  systemd:
+    name: kubelet
+    state: restarted
+  when: kubelet_tls.changed or kubelet_rotation.changed
+
+- name: Wait for signed serving certificate
+  wait_for:
+    path: /var/lib/kubelet/pki/kubelet-server-current.pem
+    timeout: 180
+
+- name: Verify serving certificate against Kubernetes CA
+  command: >-
+    openssl verify
+    -purpose sslserver
+    -CAfile /etc/kubernetes/pki/ca.crt
+    /var/lib/kubelet/pki/kubelet-server-current.pem
+  changed_when: false
+
+- name: Wait for node readiness
+  command: >-
+    kubectl --kubeconfig=/etc/kubernetes/admin.conf
+    wait node/{{ inventory_hostname }}
+    --for=condition=Ready --timeout=120s
+  delegate_to: "{{ primary }}"
+  changed_when: false

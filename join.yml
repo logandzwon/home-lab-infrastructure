@@ -1,0 +1,18 @@
+---
+- stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: kubelet
+- name: Use short-lived credentials for a new member
+  when: not kubelet.stat.exists
+  no_log: true
+  block:
+    - command: kubeadm token create --ttl 15m --print-join-command
+      delegate_to: "{{ primary }}"
+      register: join_cmd
+    - command: kubeadm init phase upload-certs --upload-certs
+      delegate_to: "{{ primary }}"
+      when: "'controllers' in group_names"
+      register: upload
+    - command: >-
+        {{ join_cmd.stdout }} --node-name {{ inventory_hostname }}
+        {{ '--control-plane --certificate-key ' ~ upload.stdout_lines[-1] if 'controllers' in group_names else '' }}

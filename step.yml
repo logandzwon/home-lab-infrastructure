@@ -1,0 +1,6 @@
+- name: "Run {{ item }}"
+  command: "{{ item }}"
+  register: step_result
+  changed_when: >-
+    item.startswith('helm ') or
+    ('configured' in step_result.stdout or 'created' in step_result.stdout)
