@@ -27,3 +27,71 @@
         url: {{ argocd_repository_url | b64encode }}
         sshPrivateKey: {{ lookup('file', argocd_repository_key, rstrip=false) | b64encode }}
   no_log: true
+
+- name: Register Image Updater Git write-back credentials
+  tags: [argocd]
+  command:
+    cmd: kubectl apply --server-side --field-manager=lab-argocd -f -
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: home-lab-workloads-writer
+        namespace: argocd
+      type: Opaque
+      data:
+        sshPrivateKey: {{ lookup('file', argocd_image_updater_key, rstrip=false) | b64encode }}
+  no_log: true
+
+- name: Install Argo CD Image Updater
+  tags: [argocd]
+  include_tasks:
+    file: step.yml
+    apply:
+      tags: [argocd]
+  loop:
+    - helm upgrade --install argocd-image-updater charts/argocd-image-updater-1.5.3.tgz -n argocd -f platform/argocd-image-updater/values.yaml --wait --timeout 5m
+
+- name: Bootstrap Argo CD workload management
+  tags: [argocd]
+  command:
+    cmd: kubectl apply --server-side --field-manager=lab-argocd -f -
+    stdin: |
+      apiVersion: argoproj.io/v1alpha1
+      kind: AppProject
+      metadata:
+        name: bootstrap
+        namespace: argocd
+      spec:
+        description: Root GitOps bootstrap project
+        sourceRepos:
+          - {{ argocd_repository_url }}
+        destinations:
+          - server: https://kubernetes.default.svc
+            namespace: argocd
+        namespaceResourceWhitelist:
+          - group: argoproj.io
+            kind: AppProject
+          - group: argoproj.io
+            kind: Application
+      ---
+      apiVersion: argoproj.io/v1alpha1
+      kind: Application
+      metadata:
+        name: bootstrap
+        namespace: argocd
+      spec:
+        project: bootstrap
+        source:
+          repoURL: {{ argocd_repository_url }}
+          targetRevision: main
+          path: bootstrap
+        destination:
+          server: https://kubernetes.default.svc
+          namespace: argocd
+        syncPolicy:
+          automated:
+            enabled: true
+            prune: true
+            selfHeal: true
+            allowEmpty: false
