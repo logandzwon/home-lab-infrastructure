@@ -24,3 +24,4 @@ db3eb3aaa2148b7fb36e957ea4e9d9d63ec8eb960edf084fc1a5139552ed02fa  ./virt/cdi-cr.
 0396952a4999c2d77f0bdd67d0bb2df5af3139d1b47ada93df6762e180316c1f  ./virt/kubevirt-cr.yaml
 ad36ebf8aab206c538e1746e9ac295cb7ac473489dc27b99a6225a17915e9bf2  ./virt/kubevirt-operator-v1.10.0.yaml
 f97db3ace770f5e137a21fe0faaa4b5b849276991c4062c1e88ace8b6c147d22  ./charts/argo-cd-10.20.12.tgz
+e8b2b44c26d65cf942e828a8aed0b940738176e45befa059e1b743161052bffb  charts/argocd-image-updater-1.5.3.tgz

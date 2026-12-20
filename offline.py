@@ -120,7 +120,7 @@ def spec(release, kind):
     return d['spec']
 
 
-assert len(rendered) == 15
+assert len(rendered) == 16
 assert spec('traefik', 'Gateway')['listeners'][1]['protocol'] == 'HTTPS'
 assert spec('traefik-external', 'Gateway')['gatewayClassName'] == 'traefik-external'
 assert f"{variables['dns_annotation_prefix']}/internal=true" in str(rendered['external-dns-unifi'])

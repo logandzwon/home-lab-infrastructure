@@ -1,0 +1,35 @@
+# Argo CD Image Updater
+# Chart: 1.5.3
+# Application: v1.5.1
+
+crds:
+  install: true
+  keep: true
+
+replicaCount: 1
+
+nodeSelector:
+  kubernetes.io/os: linux
+  {{ node_power_label }}: always-on
+
+extraArgs:
+  - --interval
+  - 5m
+
+config:
+  git.user: "Argo CD Image Updater"
+  git.email: "argocd-image-updater@{{ internal_domain }}"
+  log.level: "info"
+  kube.events: true
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

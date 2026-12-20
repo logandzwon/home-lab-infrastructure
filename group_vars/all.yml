@@ -79,6 +79,7 @@ metrics_server_replicas: 2
 platform_templates:
   - platform/argocd/httproute.yaml
   - platform/argocd/values.yaml
+  - platform/argocd-image-updater/values.yaml
   - platform/kubelet-csr-approver/values.yaml
   - platform/metrics-server/values.yaml
   - platform/cert-manager/values.yaml
@@ -129,3 +130,6 @@ public_access_label: "{{ cluster_name }}.network/public-access"
 argocd_repository_url: git@github.com:logandzwon/home-lab-workloads.git
 argocd_repository_name: home-lab-workloads
 argocd_repository_key: "{{ lookup('env', 'HOME') }}/Documents/Lab/secrets/argocd/home-lab-workloads"
+
+# Argo CD Image Updater
+argocd_image_updater_key: "{{ lookup('env', 'HOME') }}/Documents/Lab/secrets/argocd/home-lab-workloads-writer"
