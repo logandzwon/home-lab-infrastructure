@@ -26,6 +26,11 @@ dns_annotation_prefix: "dns.{{ public_domain }}"
 unifi_api_url: "https://udm-home.{{ public_domain }}"
 public_dns_target: "home.{{ public_domain }}"
 
+# UniFi infrastructure provisioning
+unifi_management_vlan: 40
+unifi_validate_certs: true
+unifi_request_timeout: 30
+
 # Kubernetes API
 kubernetes_api_vip: 10.0.40.200
 kubernetes_api_hostname: "k8s-api.{{ internal_domain }}"

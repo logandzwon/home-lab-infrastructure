@@ -1,0 +1,10 @@
+---
+- name: Provision UniFi infrastructure
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+
+  tasks:
+    - import_tasks: unifi-tasks.yml

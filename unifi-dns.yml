@@ -1,0 +1,74 @@
+---
+- name: Define desired Kubernetes API DNS record
+  ansible.builtin.set_fact:
+    unifi_desired_api_dns:
+      enabled: true
+      key: "{{ kubernetes_api_hostname }}"
+      record_type: A
+      value: "{{ kubernetes_api_vip }}"
+      ttl: 0
+      port: 0
+      priority: 0
+      weight: 0
+
+- name: Retrieve standalone UniFi DNS records
+  ansible.builtin.uri:
+    url: "{{ unifi_dns_api }}"
+    headers: "{{ unifi_headers }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    return_content: true
+  register: unifi_dns_records
+  no_log: true
+
+- name: Locate Kubernetes API DNS records
+  ansible.builtin.set_fact:
+    unifi_matching_dns: >-
+      {{
+        unifi_dns_records.json
+        | selectattr('key', 'equalto', kubernetes_api_hostname)
+        | selectattr('record_type', 'equalto', 'A')
+        | list
+      }}
+
+- name: Validate Kubernetes API DNS record uniqueness
+  ansible.builtin.assert:
+    that:
+      - unifi_matching_dns | length <= 1
+    fail_msg: "Multiple Kubernetes API A records exist."
+
+- name: Select existing Kubernetes API DNS record
+  ansible.builtin.set_fact:
+    unifi_existing_dns: "{{ unifi_matching_dns | first | default({}) }}"
+
+- name: Create Kubernetes API DNS record
+  ansible.builtin.uri:
+    url: "{{ unifi_dns_api }}"
+    method: POST
+    headers: "{{ unifi_headers }}"
+    body_format: json
+    body: "{{ unifi_desired_api_dns }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    status_code: [200, 201]
+  changed_when: true
+  no_log: true
+  when: unifi_existing_dns | length == 0
+
+- name: Update Kubernetes API DNS record
+  ansible.builtin.uri:
+    url: "{{ unifi_dns_api }}/{{ unifi_existing_dns._id }}"
+    method: PUT
+    headers: "{{ unifi_headers }}"
+    body_format: json
+    body: "{{ unifi_desired_api_dns }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    status_code: [200, 204]
+  changed_when: true
+  no_log: true
+  when:
+    - unifi_existing_dns | length > 0
+    - >-
+      unifi_existing_dns.get('value', '') != kubernetes_api_vip
+      or not unifi_existing_dns.get('enabled', false)

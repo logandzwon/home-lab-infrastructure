@@ -1,0 +1,61 @@
+---
+- name: Locate persistent client by MAC
+  ansible.builtin.set_fact:
+    unifi_existing_client: >-
+      {{
+        unifi_clients.json.data
+        | selectattr('mac', 'equalto', unifi_client.mac)
+        | list
+        | first
+        | default({})
+      }}
+
+- name: Determine whether client configuration differs
+  ansible.builtin.set_fact:
+    unifi_client_needs_update: >-
+      {{
+        unifi_existing_client.get('fixed_ip', '') != unifi_client.fixed_ip
+        or not unifi_existing_client.get('use_fixedip', false)
+        or unifi_existing_client.get('local_dns_record', '') != unifi_client.local_dns_record
+        or not unifi_existing_client.get('local_dns_record_enabled', false)
+      }}
+
+- name: Create missing UniFi client
+  ansible.builtin.uri:
+    url: "{{ unifi_client_api }}"
+    method: POST
+    headers: "{{ unifi_headers }}"
+    body_format: json
+    body: "{{ unifi_client }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    status_code: [200, 201]
+    return_content: true
+  register: unifi_client_create
+  failed_when: unifi_client_create.json.meta.rc | default('error') != 'ok'
+  changed_when: true
+  no_log: true
+  when: unifi_existing_client | length == 0
+
+- name: Update existing UniFi client
+  ansible.builtin.uri:
+    url: "{{ unifi_client_api }}/{{ unifi_existing_client._id }}"
+    method: PUT
+    headers: "{{ unifi_headers }}"
+    body_format: json
+    body:
+      fixed_ip: "{{ unifi_client.fixed_ip }}"
+      use_fixedip: true
+      local_dns_record: "{{ unifi_client.local_dns_record }}"
+      local_dns_record_enabled: true
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    status_code: 200
+    return_content: true
+  register: unifi_client_update
+  failed_when: unifi_client_update.json.meta.rc | default('error') != 'ok'
+  changed_when: true
+  no_log: true
+  when:
+    - unifi_existing_client | length > 0
+    - unifi_client_needs_update

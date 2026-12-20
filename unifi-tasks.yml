@@ -1,0 +1,166 @@
+---
+- name: Validate UniFi API credentials
+  ansible.builtin.assert:
+    that:
+      - lookup('env', 'UNIFI_API_KEY') | length > 0
+    fail_msg: "Set UNIFI_API_KEY on the Ansible control machine."
+
+- name: Configure UniFi API parameters
+  ansible.builtin.set_fact:
+    unifi_headers:
+      X-API-KEY: "{{ lookup('env', 'UNIFI_API_KEY') }}"
+      Accept: application/json
+    unifi_integration_api: "{{ unifi_api_url }}/proxy/network/integration/v1"
+    unifi_desired_clients: []
+  no_log: true
+
+- name: Discover UniFi sites
+  ansible.builtin.uri:
+    url: "{{ unifi_integration_api }}/sites"
+    headers: "{{ unifi_headers }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    return_content: true
+  register: unifi_sites
+  no_log: true
+
+- name: Select UniFi site
+  ansible.builtin.set_fact:
+    unifi_matching_sites: >-
+      {{
+        unifi_sites.json.data
+        | selectattr('internalReference', 'equalto', unifi_site | default('default'))
+        | list
+      }}
+
+- name: Validate UniFi site selection
+  ansible.builtin.assert:
+    that:
+      - unifi_matching_sites | length == 1
+    fail_msg: "Unable to uniquely identify the UniFi site."
+
+- name: Configure site-specific API endpoints
+  ansible.builtin.set_fact:
+    unifi_site_id: "{{ unifi_matching_sites[0].id }}"
+    unifi_site_ref: "{{ unifi_matching_sites[0].internalReference }}"
+    unifi_client_api: >-
+      {{ unifi_api_url }}/proxy/network/api/s/{{ unifi_matching_sites[0].internalReference }}/rest/user
+    unifi_dns_api: >-
+      {{ unifi_api_url }}/proxy/network/v2/api/site/{{ unifi_matching_sites[0].internalReference }}/static-dns
+
+- name: Discover UniFi networks
+  ansible.builtin.uri:
+    url: "{{ unifi_integration_api }}/sites/{{ unifi_site_id }}/networks?limit=100"
+    headers: "{{ unifi_headers }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    return_content: true
+  register: unifi_networks
+  no_log: true
+
+- name: Validate management VLAN
+  ansible.builtin.assert:
+    that:
+      - >-
+        unifi_networks.json.data
+        | selectattr('vlanId', 'equalto', unifi_management_vlan | int)
+        | selectattr('enabled', 'equalto', true)
+        | list | length == 1
+    fail_msg: "Management VLAN is missing or disabled."
+
+- name: Generate management interface configurations
+  ansible.builtin.set_fact:
+    unifi_desired_clients: >-
+      {{
+        unifi_desired_clients + [{
+          'mac': hostvars[item].management_mac | default(hostvars[item].wol_mac) | lower,
+          'fixed_ip': hostvars[item].ansible_host,
+          'use_fixedip': true,
+          'local_dns_record': item ~ '.' ~ internal_domain,
+          'local_dns_record_enabled': true
+        }]
+      }}
+  loop: "{{ groups['cluster'] }}"
+
+- name: Generate dedicated Wake-on-LAN interface configurations
+  ansible.builtin.set_fact:
+    unifi_desired_clients: >-
+      {{
+        unifi_desired_clients + [{
+          'mac': hostvars[item].wol_mac | lower,
+          'fixed_ip': hostvars[item].wol_ip,
+          'use_fixedip': true,
+          'local_dns_record': item ~ '-wol.' ~ internal_domain,
+          'local_dns_record_enabled': true
+        }]
+      }}
+  loop: "{{ groups['cluster'] }}"
+  when:
+    - hostvars[item].management_mac is defined
+    - hostvars[item].management_mac | lower != hostvars[item].wol_mac | lower
+
+- name: Validate desired configuration uniqueness
+  ansible.builtin.assert:
+    that:
+      - >-
+        unifi_desired_clients | map(attribute='mac') | unique | list | length
+        == unifi_desired_clients | length
+      - >-
+        unifi_desired_clients | map(attribute='fixed_ip') | unique | list | length
+        == unifi_desired_clients | length
+      - >-
+        unifi_desired_clients | map(attribute='local_dns_record') | unique | list | length
+        == unifi_desired_clients | length
+      - >-
+        kubernetes_api_vip not in
+        (unifi_desired_clients | map(attribute='fixed_ip') | list)
+    fail_msg: "Duplicate MAC, IP or DNS name detected in inventory."
+
+- name: Retrieve persistent UniFi clients
+  ansible.builtin.uri:
+    url: "{{ unifi_client_api }}"
+    headers: "{{ unifi_headers }}"
+    validate_certs: "{{ unifi_validate_certs }}"
+    timeout: "{{ unifi_request_timeout }}"
+    return_content: true
+  register: unifi_clients
+  no_log: true
+
+- name: Validate client API response
+  ansible.builtin.assert:
+    that:
+      - unifi_clients.json.meta.rc == 'ok'
+      - unifi_clients.json.data is defined
+
+- name: Check for conflicting DHCP reservations
+  ansible.builtin.assert:
+    that:
+      - >-
+        unifi_clients.json.data
+        | selectattr('use_fixedip', 'defined')
+        | selectattr('use_fixedip', 'equalto', true)
+        | selectattr('fixed_ip', 'defined')
+        | selectattr('fixed_ip', 'equalto', item.fixed_ip)
+        | rejectattr('mac', 'equalto', item.mac)
+        | list | length == 0
+    fail_msg: "IP {{ item.fixed_ip }} is already reserved for another MAC."
+  loop: "{{ unifi_desired_clients }}"
+  loop_control:
+    label: "{{ item.local_dns_record }}"
+
+- name: Display desired infrastructure clients
+  ansible.builtin.debug:
+    msg: "{{ item.local_dns_record }} -> {{ item.fixed_ip }} ({{ item.mac }})"
+  loop: "{{ unifi_desired_clients }}"
+  loop_control:
+    label: "{{ item.local_dns_record }}"
+
+- name: Reconcile infrastructure clients
+  ansible.builtin.include_tasks: unifi-client.yml
+  loop: "{{ unifi_desired_clients }}"
+  loop_control:
+    loop_var: unifi_client
+    label: "{{ unifi_client.local_dns_record }}"
+
+- name: Reconcile Kubernetes API DNS record
+  ansible.builtin.import_tasks: unifi-dns.yml

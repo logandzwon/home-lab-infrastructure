@@ -9,11 +9,6 @@
     - rbd
     - ceph
 
-- name: Remove legacy kernel module configuration
-  file:
-    path: /etc/modules-load.d/kubernetes.conf
-    state: absent
-
 - name: Configure Kubernetes kernel parameters
   copy:
     dest: /etc/sysctl.d/99-kubernetes.conf

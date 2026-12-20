@@ -36,6 +36,10 @@ management addresses, roles and physical Ceph disk assignments.
 | group_vars/controllers.yml | Controller-specific storage configuration |
 | group_vars/workers.yml | Worker-specific storage configuration |
 | site.yml | Complete HCI controller and platform deployment |
+| unifi.yml | Standalone UniFi DHCP and DNS provisioning |
+| unifi-tasks.yml | UniFi discovery and inventory reconciliation |
+| unifi-client.yml | Per-interface DHCP and DNS configuration |
+| unifi-dns.yml | Kubernetes API VIP DNS configuration |
 | host.yml | Operating system configuration |
 | lv.yml | Logical volume provisioning |
 | vip.yml | Kubernetes API high availability |
@@ -72,6 +76,7 @@ management addresses, roles and physical Ceph disk assignments.
 - SSH connectivity to all controllers and any explicitly selected workers.
 - Trusted SSH host keys.
 - Access to the external credentials required for deployment.
+- Connectivity to the UniFi API with trusted TLS.
 
 Run commands from the Ansible project directory.
 
@@ -83,8 +88,8 @@ Run commands from the Ansible project directory.
 - A user with sudo access.
 - Hardware virtualization enabled where required.
 - Access to package repositories and container registries.
-- DHCP reservations matching inventory addresses.
-- Working DNS resolution.
+- DHCP-enabled management network.
+- Access to the UniFi-managed management VLAN.
 - Encrypted system storage.
 - Sufficient unallocated LVM capacity.
 
@@ -124,12 +129,25 @@ cordoned or absent from Kubernetes.
 
 The three controllers are mandatory.
 
-Hosts supporting Wake-on-LAN may define wol_mac using their
-management interface MAC address.
 
 Wake-on-LAN requires appropriate firmware and operating system
 configuration. Magic packets are transmitted from the primary
 controller to the management network broadcast address.
+Each host requires a wol_mac identifying its Wake-on-LAN
+interface.
+
+By default, wol_mac is also used as the management interface
+MAC address for DHCP reservation provisioning.
+
+Hosts with separate management and Wake-on-LAN interfaces
+must additionally define:
+
+- management_mac
+- wol_ip
+
+Dedicated Wake-on-LAN interfaces receive their own DHCP
+reservation and a DNS hostname with the -wol suffix.
+
 
 ## Central configuration
 
@@ -189,8 +207,9 @@ Ensure that the physical network supports the configured MTU.
 The API VIP and MetalLB address pools must not overlap DHCP
 allocations or existing infrastructure addresses.
 
-Create the API hostname in internal DNS before bootstrapping
-the cluster.
+The Kubernetes API hostname and node DNS records are
+automatically provisioned through the UniFi API before
+host preparation and cluster initialization.
 
 The API port defaults to 6443. Nonstandard API ports have
 not been qualified.
@@ -206,6 +225,9 @@ not been qualified.
 - external_dns_public_owner_id
 - external_dns_internal_owner_id
 - external_dns_internal_annotation_prefix
+- unifi_management_vlan
+- unifi_validate_certs
+- unifi_request_timeout
 
 ExternalDNS ownership identifiers must remain stable for an
 existing deployment unless a deliberate ownership migration
@@ -337,7 +359,7 @@ workstation before deployment:
 | --- | --- |
 | CF_ACME_TOKEN | Cloudflare DNS-01 certificate validation |
 | CF_DNS_TOKEN | Cloudflare ExternalDNS record management |
-| UNIFI_API_KEY | Internal UniFi DNS record management |
+| UNIFI_API_KEY | UniFi DHCP reservations, infrastructure DNS and internal ExternalDNS management |
 | ALERT_WEBHOOK_URL | Optional outbound alert delivery |
 
 Use narrowly scoped Cloudflare permissions for the required
@@ -382,7 +404,51 @@ After changing bundled assets, regenerate their checksums:
 Changes confined to playbooks, variables or templates do not
 require regenerating the asset checksum manifest.
 
+## UniFi infrastructure provisioning
+
+The Ansible inventory is the authoritative source for
+management DHCP reservations and infrastructure DNS records.
+
+Provision or reconcile UniFi independently:
+
+    ansible-playbook unifi.yml
+
+The playbook automatically:
+
+- Discovers the UniFi site and management VLAN.
+- Generates desired interface configurations from inventory.
+- Validates MAC address, IP address and DNS name uniqueness.
+- Detects conflicting DHCP reservations.
+- Reconciles DHCP reservations and client DNS records.
+- Supports separate management and Wake-on-LAN interfaces.
+- Reconciles the Kubernetes API VIP DNS record.
+- Preserves unrelated UniFi configurations.
+
+Provisioning is idempotent and does not require Kubernetes
+or physical nodes to be online.
+
+Infrastructure DNS records are managed by Ansible.
+Application DNS records are managed by ExternalDNS.
+
+The UniFi gateway, management VLAN and API credentials
+must already exist.
+
+The playbook is automatically imported by site.yml before
+host preparation.
+
+Run unifi.yml independently after adding or changing hosts
+in inventory and before installing or provisioning them.
+
 ## Initial deployment
+
+Configure inventory.yml and group_vars/all.yml, load the
+required UniFi credentials, and provision the management
+DHCP reservations and infrastructure DNS records:
+
+    ansible-playbook unifi.yml
+
+Complete this operation before installing Ubuntu so that
+hosts receive their intended management IP addresses.
 
 Install Ubuntu on the three HCI controllers using AutoUSB
 or an equivalent installation procedure.
@@ -423,20 +489,21 @@ a validation check.
 
 The complete deployment performs the following operations:
 
-1. Configure Ubuntu controllers, networking and logical volumes.
-2. Install containerd, Kubernetes packages and Helm.
-3. Initialize the primary control-plane node.
-4. Configure kube-vip and join the remaining controllers.
-5. Configure node scheduling and infrastructure labels.
-6. Install Cilium, Hubble and Gateway API resources.
-7. Install monitoring CRDs.
-8. Install cert-manager and the kubelet CSR approver.
-9. Configure and validate kubelet serving certificates.
-10. Install Metrics Server and MetalLB.
-11. Configure certificates, Traefik and ExternalDNS.
-12. Deploy Rook-Ceph and CSI storage.
-13. Deploy Prometheus, Grafana and Alertmanager.
-14. Deploy KubeVirt, CDI and Headlamp.
+1. Provision UniFi DHCP reservations and infrastructure DNS.
+2. Configure Ubuntu controllers, networking and logical volumes.
+3. Install containerd, Kubernetes packages and Helm.
+4. Initialize the primary control-plane node.
+5. Configure kube-vip and join the remaining controllers.
+6. Configure node scheduling and infrastructure labels.
+7. Install Cilium, Hubble and Gateway API resources.
+8. Install monitoring CRDs.
+9. Install cert-manager and the kubelet CSR approver.
+10. Configure and validate kubelet serving certificates.
+11. Install Metrics Server and MetalLB.
+12. Configure certificates, Traefik and ExternalDNS.
+13. Deploy Rook-Ceph and CSI storage.
+14. Deploy Prometheus, Grafana and Alertmanager.
+15. Deploy KubeVirt, CDI and Headlamp.
 
 The monitoring CRDs are installed before Ceph, while the
 complete monitoring stack is installed after persistent
@@ -640,11 +707,15 @@ Ceph OSD hosts or etcd members.
 
 ### Provisioning
 
+Add the worker's hostname, management IP and Wake-on-LAN
+MAC address to inventory.yml.
+
+Reconcile DHCP reservations and infrastructure DNS:
+
+    ansible-playbook unifi.yml
+
 Install Ubuntu using AutoUSB and ensure that the worker has
 working management networking, SSH and encrypted system storage.
-
-Add its hostname, management IP and Wake-on-LAN MAC address
-to inventory.yml.
 
 Provision the selected worker:
 
@@ -698,6 +769,11 @@ worker-resume.yml performs the readiness and scheduling steps
 without sending a magic packet.
 
 ### Removal and reprovisioning
+
+Removing a host from inventory does not automatically delete
+its UniFi DHCP reservations or infrastructure DNS records.
+These must be removed explicitly when permanently retiring
+a physical host.
 
 worker-remove.yml drains the worker, runs kubeadm reset,
 disables kubelet, removes residual CNI configuration and
@@ -769,7 +845,10 @@ recovery or restoration of a lost Ceph cluster.
 ### Qualified functionality
 
 - Three-controller HCI platform deployment and reconciliation.
-- Offline validation of all 14 bundled Helm releases.
+- Inventory-driven UniFi DHCP and infrastructure DNS reconciliation.
+- Separate management and Wake-on-LAN interface provisioning.
+- Offline client configuration and idempotent UniFi reconciliation.
+- Offline validation of all bundled Helm releases.
 - Secure kubelet serving certificates and Metrics Server.
 - General-purpose worker provisioning.
 - Worker drain and graceful shutdown.
@@ -778,17 +857,12 @@ recovery or restoration of a lost Ceph cluster.
 - Ceph-backed persistent storage consumption by workers.
 - Persistent volume portability between workers and controllers.
 
-All six worker lifecycle playbooks have been live-qualified
-using Weasel.
-
-Optional worker integration has passed offline validation.
-The site.yml host selection has been confirmed to target
-only the three HCI controllers.
-
 ### Pending qualification
 
 - Complete fresh HCI rebuild using AutoUSB and the final
   refactored Ansible automation.
+- Creation of previously unknown UniFi client objects.
+- Creation and modification of standalone UniFi DNS records.
 - GPU-specific worker provisioning.
 - Full disaster recovery and restoration procedures.
 

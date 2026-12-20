@@ -28,7 +28,9 @@ all:
           hosts:
             constitution:
               ansible_host: 10.0.40.21
+              management_mac: "0c:c4:7a:b6:fb:fe"
               wol_mac: "b0:6e:bf:2e:8f:c9"
+              wol_ip: 10.0.40.22
         workers:
           hosts:
             wasp:
