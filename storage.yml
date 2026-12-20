@@ -1,83 +1,48 @@
-- name: Validate the storage policy before deploying Rook
-  vars:
-    policy: "{{ (lookup('template', playbook_dir ~ '/templates/ceph/cluster-values.yaml.j2') | from_yaml).cephClusterSpec.storage }}"
+---
+- name: Discover root filesystem device
+  command: findmnt -n -o SOURCE /
+  register: root_device
+  changed_when: false
+
+- name: Discover root logical volume identity
+  command: "lvs --noheadings -o vg_name,lv_name {{ root_device.stdout }}"
+  register: root_lv
+  changed_when: false
+
+- name: Validate root volume group
   assert:
     that:
-      - not policy.useAllDevices
-      - not policy.useAllNodes
-      - policy.config.encryptedDevice == 'true'
-      - item.devices | length == 1
-      - item.devices[0].name is match('^/dev/disk/by-id/ata-[A-Za-z0-9_.-]+$')
-      - item.keys() | list | sort == ['devices', 'name']
-  loop: "{{ ceph_layout }}"
-- name: Install the operator and both CSI drivers
-  include_tasks: step.yml
-  loop:
-    - helm upgrade --install rook-ceph ceph/charts/rook-ceph-1.21.4.tgz -n rook-ceph -f ceph/operator-values.yaml --wait --timeout 10m
-    - helm upgrade --install ceph-csi-drivers ceph/charts/ceph-csi-drivers-1.1.0.tgz -n rook-ceph -f ceph/csi-values.yaml --wait
-- command: kubectl -n rook-ceph get cephcluster rook-ceph --ignore-not-found -o json
+      - root_lv.stdout.split() | length == 2
+      - root_lv.stdout.split()[0] == system_volume_group
+
+- name: Ensure root logical volume meets minimum size
+  community.general.lvol:
+    vg: "{{ root_lv.stdout.split()[0] }}"
+    lv: "{{ root_lv.stdout.split()[1] }}"
+    size: "{{ root_lv_size }}"
+    shrink: false
+    resizefs: true
+
+- name: Ensure dedicated system volumes exist
+  include_tasks: lv.yml
+  loop: >-
+    {{
+      ['containerd', 'etcd']
+      if 'controllers' in group_names
+      else ['containerd']
+    }}
+
+- name: Discover active swap devices
+  command: swapon --noheadings --show=NAME
+  register: active_swap
   changed_when: false
-  register: existing
-- name: Refuse disk or host changes on existing clusters
-  assert:
-    that:
-      - (existing.stdout | from_json).spec.storage.nodes == ceph_layout
-      - (existing.stdout | from_json).spec.storage.config.encryptedDevice == 'true'
-  when: existing.stdout != ''
-- name: Check each persistent disk without modifying it
-  shell:
-    chdir: /
-    cmd: |
-      set -euo pipefail
-      disk={{ item.devices[0].name | quote }}
-      [[ "$disk" == /dev/disk/by-id/* && -L "$disk" && -b "$disk" ]]
-      lsblk -bdno TYPE,ROTA,SIZE,RO "$disk" | awk '$1=="disk" && $2==1 && $3>=2000000000000 && $3<2100000000000 && $4==0 {ok=1} END {exit !ok}'
-      {% if existing.stdout == '' %}
-      [[ $(lsblk -nrpo NAME "$disk" | wc -l) == 1 ]]
-      lsblk -J -o MOUNTPOINTS "$disk" | jq -e 'all(.blockdevices[].mountpoints[]; . == null)'
-      signatures=$(wipefs --no-act --noheadings --output TYPE "$disk")
-      [[ -z "$signatures" ]]
-      [[ ! -d /var/lib/rook || -z "$(ls -A /var/lib/rook)" ]]
-      {% else %}
-      lsblk -nro TYPE "$disk" | grep -x crypt
-      {% endif %}
-  delegate_to: "{{ item.name }}"
-  loop: "{{ ceph_layout }}"
-  changed_when: false
-- name: Require explicit authorization for first use of all three blank drives
-  assert:
-    that: existing.stdout != '' or allow_new_osds | bool
-    fail_msg: "Review Ceph device assignments in inventory.yml and rerun site.yml with -e allow_new_osds=true for a fresh installation only."
-- name: Generate Ceph Helm values from inventory
-  template:
-    src: templates/ceph/cluster-values.yaml.j2
-    dest: "{{ lab_root }}/ceph/cluster-values.yaml"
-    owner: root
-    group: root
-    mode: '0644'
-- name: Deploy encrypted Ceph and validate the storage services
-  include_tasks: step.yml
-  loop:
-    - helm upgrade --install rook-ceph-cluster ceph/charts/rook-ceph-cluster-1.21.4.tgz -n rook-ceph -f ceph/cluster-values.yaml
-    - kubectl apply -f ceph/dashboard-backend-tls-policy.yaml
-    - kubectl -n rook-ceph wait cephcluster/rook-ceph --for=condition=Ready --timeout=30m
-    - kubectl -n rook-ceph wait cephblockpool/replicapool cephfilesystem/cephfs --for=jsonpath='{.status.phase}'=Ready --timeout=15m
-    - kubectl get sc ceph-rbd ceph-fs
-    - kubectl -n rook-ceph rollout status deploy/rook-ceph-tools --timeout=5m
-- name: Require three healthy OSDs
-  shell: |
-    set -eo pipefail
-    kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status -f json |
-      jq -e '.health.status=="HEALTH_OK" and .osdmap.num_up_osds==3 and .osdmap.num_in_osds==3'
-  register: health
-  retries: 60
-  delay: 15
-  until: health.rc == 0
-  changed_when: false
-- name: Confirm active encryption on every OSD
-  shell:
-    chdir: /
-    cmd: "set -o pipefail; lsblk -nro TYPE {{ item.devices[0].name | quote }} | grep -x crypt"
-  delegate_to: "{{ item.name }}"
-  loop: "{{ ceph_layout }}"
-  changed_when: false
+
+- name: Disable active swap
+  command: swapoff -a
+  when: active_swap.stdout | trim | length > 0
+
+- name: Disable persistent swap
+  replace:
+    path: /etc/fstab
+    regexp: '^([^#\s]\S*\s+\S+\s+swap\s+.*)$'
+    replace: '# \1'

@@ -41,7 +41,7 @@ management addresses, roles and physical Ceph disk assignments.
 | vip.yml | Kubernetes API high availability |
 | platform.yml | Kubernetes platform deployment |
 | kubelet-tls.yml | Secure kubelet serving certificates |
-| storage.yml | Rook-Ceph deployment and safety checks |
+| cephstorage.yml | Rook-Ceph deployment and safety checks |
 | virtualization.yml | KubeVirt, CDI and Headlamp |
 | sensors.yml | Hardware monitoring configuration |
 | templates/ | Generated configuration and Helm values |

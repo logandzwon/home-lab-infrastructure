@@ -1,3 +1,4 @@
+---
 - name: Inspect dedicated logical volume
   stat:
     path: "/dev/{{ system_volume_group }}/{{ item }}"
@@ -20,9 +21,26 @@
 - name: Refuse to hide existing data
   shell: |
     set -eu
-    test -z "$(ls -A /var/lib/{{ item }} 2>/dev/null)"
+    if [ -e /var/lib/{{ item }} ]; then
+      test -d /var/lib/{{ item }}
+      test -z "$(ls -A /var/lib/{{ item }})"
+    fi
   when: lv_mount.rc != 0
   changed_when: false
+
+- name: Discover existing logical volume filesystem
+  command: "blkid -p -s TYPE -o value /dev/{{ system_volume_group }}/{{ item }}"
+  register: lv_filesystem
+  changed_when: false
+  failed_when: lv_filesystem.rc not in [0, 2]
+  when: lv_device.stat.exists
+
+- name: Validate existing filesystem type
+  assert:
+    that:
+      - lv_filesystem.stdout | trim in ['', 'ext4']
+    fail_msg: "Unexpected filesystem on logical volume {{ item }}"
+  when: lv_device.stat.exists
 
 - name: Create or extend dedicated logical volume
   community.general.lvol:
@@ -30,19 +48,27 @@
     lv: "{{ item }}"
     size: "{{ etcd_lv_size if item == 'etcd' else containerd_lv_size }}"
     shrink: false
-    resizefs: "{{ lv_device.stat.exists }}"
+    resizefs: >-
+      {{
+        lv_device.stat.exists and
+        (lv_filesystem.stdout | default('') | trim == 'ext4')
+      }}
 
-- name: Create filesystem on newly created logical volume
+- name: Ensure dedicated logical volume has a filesystem
   community.general.filesystem:
     dev: "/dev/{{ system_volume_group }}/{{ item }}"
     fstype: ext4
     force: false
-  when: not lv_device.stat.exists
+  when: >
+    not lv_device.stat.exists or
+    (lv_filesystem.stdout | default('') | trim == '')
 
 - name: Ensure mount directory exists
   file:
     path: "/var/lib/{{ item }}"
     state: directory
+    owner: root
+    group: root
     mode: '0755'
 
 - name: Mount dedicated logical volume
@@ -56,8 +82,11 @@
 
 - name: Remove empty lost+found from etcd filesystem
   shell: |
-    test ! -d /var/lib/etcd/lost+found ||
+    set -eu
+    if [ -d /var/lib/etcd/lost+found ]; then
       rmdir /var/lib/etcd/lost+found
+      echo removed
+    fi
+  register: etcd_lost_found
   when: item == 'etcd'
-  changed_when: false
-
+  changed_when: "'removed' in etcd_lost_found.stdout"

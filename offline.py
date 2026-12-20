@@ -70,7 +70,7 @@ run(
 variables = json.loads(resolved_vars.read_text())
 
 rendered = {}
-for filename in ('platform.yml', 'storage.yml', 'virtualization.yml', 'argocd.yml'):
+for filename in ('platform.yml', 'cephstorage.yml', 'virtualization.yml', 'argocd.yml'):
     for line in (root / filename).read_text().splitlines():
         if not line.strip().startswith('- helm upgrade'):
             continue

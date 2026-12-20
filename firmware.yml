@@ -1,0 +1,56 @@
+---
+- name: Ensure provisioning state directory exists
+  file:
+    path: /var/lib/lab-provisioning
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Check initial firmware provisioning status
+  stat:
+    path: /var/lib/lab-provisioning/firmware-checked
+  register: firmware_marker
+
+- name: Perform firmware maintenance
+  when: >
+    not firmware_marker.stat.exists or
+    (check_firmware | default(false) | bool) or
+    (allow_firmware_upgrade | default(false) | bool)
+  block:
+    - name: Refresh vendor firmware metadata
+      command: fwupdmgr refresh
+      register: firmware_refresh
+      failed_when: firmware_refresh.rc not in [0, 2]
+      changed_when: false
+
+    - name: Discover firmware devices
+      command: fwupdmgr get-devices
+      changed_when: false
+
+    - name: Check available firmware updates
+      command: fwupdmgr get-updates
+      register: firmware_updates
+      failed_when: firmware_updates.rc not in [0, 2]
+      changed_when: false
+
+    - name: Display firmware update information
+      debug:
+        var: firmware_updates.stdout_lines
+
+    - name: Apply vendor firmware updates when explicitly authorized
+      command: fwupdmgr update --assume-yes --no-reboot-check
+      register: firmware
+      failed_when: firmware.rc not in [0, 2]
+      changed_when: firmware.rc == 0
+      when: allow_firmware_upgrade | default(false) | bool
+
+    - name: Record completion of initial firmware discovery
+      copy:
+        dest: /var/lib/lab-provisioning/firmware-checked
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          Initial firmware discovery completed.
+      when: not firmware_marker.stat.exists

@@ -1,0 +1,77 @@
+---
+- name: Ensure APT keyring directory exists
+  file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install repository signing keys
+  get_url:
+    url: "{{ item.url }}"
+    dest: "/etc/apt/keyrings/{{ item.name }}.asc"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - name: kubernetes
+      url: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/Release.key"
+    - name: helm
+      url: "https://packages.buildkite.com/helm-linux/helm-debian/gpgkey"
+  register: repository_keys
+
+- name: Configure Kubernetes APT repository
+  copy:
+    dest: /etc/apt/sources.list.d/kubernetes.list
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_minor_version }}/deb/ /
+  register: kubernetes_repo
+
+- name: Configure Helm APT repository
+  copy:
+    dest: /etc/apt/sources.list.d/helm.sources
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      Types: deb
+      URIs: https://packages.buildkite.com/helm-linux/helm-debian/any/
+      Suites: any
+      Components: main
+      Signed-By: /etc/apt/keyrings/helm.asc
+  register: helm_repo
+
+- name: Refresh APT cache after repository changes
+  apt:
+    update_cache: true
+  when: >
+    kubernetes_repo.changed or
+    helm_repo.changed or
+    repository_keys.changed
+
+- name: Install Kubernetes and Helm packages
+  apt:
+    name:
+      - helm
+      - "kubeadm={{ kubernetes_package_version }}"
+      - "kubectl={{ kubernetes_package_version }}"
+      - "kubelet={{ kubernetes_package_version }}"
+      - cri-tools
+      - kubernetes-cni
+    state: present
+    policy_rc_d: 101
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop:
+    - kubeadm
+    - kubelet
+    - kubectl
+    - cri-tools
+    - kubernetes-cni

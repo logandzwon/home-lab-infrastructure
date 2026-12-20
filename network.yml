@@ -1,0 +1,44 @@
+---
+- name: Apply optional management network configuration on a DHCP host
+  when: configure_netplan | bool
+  block:
+    - name: Configure management network
+      copy:
+        dest: /etc/netplan/99-netconfi.yaml
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          network:
+            version: 2
+            ethernets:
+              {{ ansible_facts.default_ipv4.interface }}:
+                dhcp4: true
+                dhcp6: false
+                wakeonlan: true
+                link-local: []
+                accept-ra: false
+                mtu: {{ management_mtu }}
+                dhcp4-overrides: {use-mtu: false, use-routes: false}
+                routes: [{to: default, via: {{ management_gateway }}, metric: 100, mtu: {{ default_route_mtu }}}]
+      register: net
+
+    - name: Remove legacy Netplan configuration
+      file:
+        path: /etc/netplan/99-lab.yaml
+        state: absent
+      register: legacy_net
+
+    - name: Validate Netplan configuration
+      command: netplan generate
+      changed_when: false
+      when: net.changed or legacy_net.changed
+
+    - name: Apply changed Netplan configuration
+      command: netplan apply
+      when: net.changed or legacy_net.changed
+
+    - name: Confirm management connectivity
+      wait_for_connection:
+        timeout: 60
+      when: net.changed or legacy_net.changed

@@ -1,32 +1,64 @@
-- file:
+---
+- name: Create hardware metrics directory
+  file:
     path: /var/lib/lab-metrics
     state: directory
+    owner: root
+    group: root
     mode: '0755'
-- copy:
+
+- name: Install hardware metrics collector
+  copy:
     src: collect.py
     dest: /usr/local/sbin/lab-metrics
+    owner: root
+    group: root
     mode: '0755'
-- copy:
+  register: metrics_collector
+
+- name: Configure hardware metrics service
+  copy:
     dest: /etc/systemd/system/lab-metrics.service
+    owner: root
+    group: root
+    mode: '0644'
     content: |
       [Unit]
       Description=Collect SMART, ZFS, GPU and Kubernetes certificate metrics
+
       [Service]
       Type=oneshot
       ExecStart=/usr/local/sbin/lab-metrics
       TimeoutStartSec=90
-- copy:
+  register: metrics_service
+
+- name: Configure hardware metrics timer
+  copy:
     dest: /etc/systemd/system/lab-metrics.timer
+    owner: root
+    group: root
+    mode: '0644'
     content: |
       [Timer]
       OnBootSec=30
       OnUnitActiveSec=2min
+
       [Install]
       WantedBy=timers.target
-- systemd_service:
+  register: metrics_timer
+
+- name: Enable hardware metrics collection
+  systemd_service:
     name: lab-metrics.timer
-    daemon_reload: true
+    daemon_reload: "{{ metrics_service.changed or metrics_timer.changed }}"
     enabled: true
+    state: "{{ 'restarted' if metrics_timer.changed else 'started' }}"
+
+- name: Collect initial or updated hardware metrics
+  systemd_service:
+    name: lab-metrics.service
     state: started
-- command: /usr/local/sbin/lab-metrics
-  changed_when: false
+  when: >
+    metrics_collector.changed or
+    metrics_service.changed or
+    metrics_timer.changed

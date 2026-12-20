@@ -174,7 +174,7 @@
         - kubectl apply -f platform/traefik/https-redirect.yaml
         - helm upgrade --install external-dns-unifi platform/external-dns-1.24.0.tgz -n external-dns -f platform/external-dns-unifi/values.yaml --set policy={{ dns_policy }} --wait
         - helm upgrade --install external-dns-cloudflare platform/external-dns-1.24.0.tgz -n external-dns -f platform/cloudflare.yaml --set policy={{ dns_policy }} --wait
-    - import_tasks: storage.yml
+    - import_tasks: cephstorage.yml
     - name: Install monitoring after persistent storage is available
       include_tasks: step.yml
       loop:
