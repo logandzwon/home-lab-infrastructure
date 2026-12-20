@@ -49,7 +49,7 @@
 - apt:
     update_cache: true
     cache_valid_time: 3600
-    name: [dialog, curl, wget, ca-certificates, gnupg, apt-transport-https, jq, git, vim, bash-completion, conntrack, ipset, ipvsadm, ethtool, tcpdump, dnsutils, nfs-common, open-iscsi, fwupd, htop, unattended-upgrades, lvm2, cryptsetup, smartmontools, lm-sensors, linux-firmware, intel-gpu-tools, vainfo, libva2, intel-media-va-driver, update-notifier-common]
+    name: [dialog, curl, wget, ca-certificates, gnupg, apt-transport-https, jq, git, vim, bash-completion, conntrack, ipset, ipvsadm, ethtool, tcpdump, dnsutils, nfs-common, open-iscsi, fwupd, htop, unattended-upgrades, lvm2, cryptsetup, smartmontools, lm-sensors, linux-firmware, intel-gpu-tools, vainfo, libva2, intel-media-va-driver, update-notifier-common, bzip2]
 - copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades
     content: |
