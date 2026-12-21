@@ -86,6 +86,13 @@
     - kubectl get sc ceph-rbd ceph-fs
     - kubectl -n rook-ceph rollout status deploy/rook-ceph-tools --timeout=5m
 
+- name: Align manager pool with HDD CRUSH root for PG autoscaling
+  command: >
+    kubectl -n rook-ceph exec deploy/rook-ceph-tools --
+    ceph osd pool set .mgr crush_rule replicapool
+  register: mgr_crush_rule
+  changed_when: "'set pool' in mgr_crush_rule.stdout"
+
 - name: Require three healthy OSDs
   shell: |
     set -eo pipefail
