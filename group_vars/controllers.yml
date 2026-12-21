@@ -1,5 +1,8 @@
 ---
 # Controller system storage minimum sizes
-root_lv_size: 40G
-containerd_lv_size: 30G
-etcd_lv_size: 10G
+root_lv_size: 48G
+containerd_lv_size: 64G
+etcd_lv_size: 8G
+
+# Dedicated BlueStore DB/WAL partition
+ceph_metadata_device: /dev/disk/by-partlabel/ceph-db

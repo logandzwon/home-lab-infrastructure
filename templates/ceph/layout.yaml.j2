@@ -1,5 +1,7 @@
 {% for node in groups['controllers'] %}
 - name: {{ node }}
+  config:
+    metadataDevice: {{ hostvars[node].ceph_metadata_device }}
   devices:
 {% for device in hostvars[node].ceph_devices | default([]) %}
     - name: {{ device }}
