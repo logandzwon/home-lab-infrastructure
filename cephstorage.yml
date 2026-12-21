@@ -8,9 +8,9 @@
       - policy.config.encryptedDevice == 'true'
       - item.devices | length == 1
       - item.devices[0].name is match('^/dev/disk/by-id/ata-[A-Za-z0-9_.-]+$')
-      - item.keys() | list | sort == ['config', 'devices', 'name']
-      - item.config.keys() | list == ['metadataDevice']
-      - item.config.metadataDevice == hostvars[item.name].ceph_metadata_device
+      - item.keys() | list | sort == ['devices', 'name']
+      - item.devices[0].config.keys() | list == ['metadataDevice']
+      - item.devices[0].config.metadataDevice == hostvars[item.name].ceph_metadata_device
   loop: "{{ ceph_layout }}"
 
 - name: Install the operator and both CSI drivers
@@ -38,7 +38,7 @@
       disk={{ item.devices[0].name | quote }}
       [[ "$disk" == /dev/disk/by-id/* && -L "$disk" && -b "$disk" ]]
       lsblk -bdno TYPE,ROTA,SIZE,RO "$disk" | awk '$1=="disk" && $2==1 && $3>=2000000000000 && $3<2100000000000 && $4==0 {ok=1} END {exit !ok}'
-      metadata={{ item.config.metadataDevice | quote }}
+      metadata={{ item.devices[0].config.metadataDevice | quote }}
 
       [[ -L "$metadata" && -b "$metadata" ]]
       [[ "$(readlink -f "$metadata")" != "$(readlink -f "$disk")" ]]
@@ -103,7 +103,7 @@
     cmd: |
       set -euo pipefail
       lsblk -nro TYPE {{ item.devices[0].name | quote }} | grep -x crypt
-      lsblk -nro TYPE {{ item.config.metadataDevice | quote }} | grep -x crypt
+      lsblk -nro TYPE {{ item.devices[0].config.metadataDevice | quote }} | grep -x crypt
   delegate_to: "{{ item.name }}"
   loop: "{{ ceph_layout }}"
   changed_when: false
