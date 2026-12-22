@@ -68,6 +68,7 @@
 
 - name: Prepare dedicated Ceph metadata LVM
   shell:
+    chdir: /
     executable: /bin/bash
     cmd: |
       set -euo pipefail
@@ -94,9 +95,9 @@
         [[ -z "$(lsblk -nro MOUNTPOINTS "$metadata")" ]]
         [[ -z "$(wipefs --no-act --noheadings --output TYPE "$metadata")" ]]
 
-        pvcreate "$metadata"
-        vgcreate "$vg" "$metadata"
-        lvcreate -l 100%FREE -n "$lv" "$vg"
+        pvcreate --yes "$metadata"
+        vgcreate --yes "$vg" "$metadata"
+        lvcreate --yes -l 100%FREE -n "$lv" "$vg"
 
         echo "Metadata LV created"
       fi
