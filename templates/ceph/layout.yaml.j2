@@ -4,6 +4,6 @@
 {% for device in hostvars[node].ceph_devices | default([]) %}
     - name: {{ device }}
       config:
-        metadataDevice: {{ hostvars[node].ceph_metadata_device }}
+        metadataDevice: {{ ceph_metadata_lv }}
 {% endfor %}
 {% endfor %}

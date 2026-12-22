@@ -1,3 +1,11 @@
+- name: Supply offline Ceph metadata device placeholders
+  hosts: controllers
+  connection: local
+  gather_facts: false
+  tasks:
+    - set_fact:
+        ceph_metadata_device: /dev/disk/by-id/ata-OFFLINE-{{ inventory_hostname }}-part3
+
 - connection: local
   gather_facts: false
   hosts: primary_controller
@@ -17,6 +25,7 @@
       - item.devices | length == 1
       - item.devices[0].name is match('^/dev/disk/by-id/ata-[A-Za-z0-9_.-]+$')
       - item.keys() | list | sort == ['devices', 'name']
+      - item.devices[0].config.metadataDevice == ceph_metadata_lv
     loop: '{{ ceph_layout }}'
     name: Validate the storage policy before deploying Rook
     vars:

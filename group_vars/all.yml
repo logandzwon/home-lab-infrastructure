@@ -66,6 +66,9 @@ allow_firmware_upgrade: false
 # Ceph storage policy
 ceph_encrypted: true
 ceph_osds_per_device: 1
+ceph_metadata_vg: ceph-db-vg
+ceph_metadata_lv_name: ceph-db
+ceph_metadata_lv: "/dev/{{ ceph_metadata_vg }}/{{ ceph_metadata_lv_name }}"
 ceph_replica_size: 3
 ceph_min_replica_size: 2
 

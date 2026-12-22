@@ -173,6 +173,10 @@ storage = spec(rook, 'CephCluster')['storage']
 assert storage['config']['encryptedDevice'] == 'true'
 assert not storage['useAllNodes'] and not storage['useAllDevices']
 assert {n['name'] for n in storage['nodes']} == set(expected)
+assert all(
+    d['config']['metadataDevice'] == '/dev/ceph-db-vg/ceph-db'
+    for n in storage['nodes'] for d in n['devices']
+)
 assert {o['metadata']['name'] for o in objects(rook, 'StorageClass')} == {'ceph-rbd', 'ceph-fs'}
 fs = spec(rook, 'CephFilesystem')
 for pool in [spec(rook, 'CephBlockPool'), fs['metadataPool'], *fs['dataPools']]:

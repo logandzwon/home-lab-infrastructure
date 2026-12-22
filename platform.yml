@@ -1,3 +1,5 @@
+- import_playbook: ceph-discovery.yml
+
 - name: Deploy the lab through the primary API
   hosts: primary_controller
   gather_facts: false

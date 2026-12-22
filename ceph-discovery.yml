@@ -1,0 +1,56 @@
+---
+- name: Discover Ceph metadata partition on each controller
+  hosts: controllers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+
+  tasks:
+    - name: Locate metadata partition on the physical OS SSD
+      shell:
+        executable: /bin/bash
+        cmd: |
+          {% raw %}
+          set -euo pipefail
+
+          root=$(findmnt -n -o SOURCE /)
+
+          mapfile -t disks < <(
+            lsblk -snrpo NAME,TYPE "$root" |
+              awk '$2=="disk" {print $1}' |
+              sort -u
+          )
+
+          [[ ${#disks[@]} -eq 1 ]]
+          disk="${disks[0]}"
+
+          [[ "$(lsblk -dno ROTA "$disk")" == "0" ]]
+
+          mapfile -t partitions < <(
+            lsblk -nrpo NAME,TYPE,PARTN "$disk" |
+              awk '$2=="part" && $3==3 {print $1}'
+          )
+
+          [[ ${#partitions[@]} -eq 1 ]]
+          metadata="${partitions[0]}"
+
+          for path in /dev/disk/by-id/ata-*-part3; do
+            if [[ -L "$path" && "$(readlink -f "$path")" == "$metadata" ]]; then
+              printf '%s\n' "$path"
+              exit 0
+            fi
+          done
+
+          echo "Unable to resolve persistent Ceph metadata device" >&2
+          exit 1
+          {% endraw %}
+      register: ceph_metadata_discovery
+      changed_when: false
+
+    - name: Record discovered Ceph metadata device
+      set_fact:
+        ceph_metadata_device: "{{ ceph_metadata_discovery.stdout | trim }}"
+
+    - name: Display discovered Ceph metadata device
+      debug:
+        var: ceph_metadata_device
