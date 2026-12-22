@@ -77,34 +77,87 @@
       vg={{ ceph_metadata_vg | quote }}
       lv={{ ceph_metadata_lv_name | quote }}
       lv_path={{ ceph_metadata_lv | quote }}
+      allow_create={{ (existing.stdout == '' and allow_new_osds | bool) | ternary('yes', 'no') }}
 
-      [[ -L "$metadata" && -b "$metadata" ]]
+      fail() {
+        echo "ERROR: $*" >&2
+        exit 1
+      }
+
+      [[ -L "$metadata" && -b "$metadata" ]] ||
+        fail "Invalid metadata partition: $metadata"
+
       metadata=$(readlink -f "$metadata")
 
-      if vgs "$vg" >/dev/null 2>&1; then
-        backing=$(pvs --noheadings -o pv_name --select "vg_name=$vg" | xargs)
-        [[ "$backing" == "$metadata" ]]
-        [[ "$(vgs --noheadings -o pv_count "$vg" | xargs)" == "1" ]]
-        [[ "$(vgs --noheadings -o lv_count "$vg" | xargs)" == "1" ]]
-        lvs "$vg/$lv" >/dev/null
-        [[ -b "$lv_path" ]]
-        echo "Metadata LV already exists"
-      else
-        [[ {{ (existing.stdout == '' and allow_new_osds | bool) | ternary('yes', 'no') }} == yes ]]
-        [[ $(lsblk -nrpo NAME "$metadata" | wc -l) == 1 ]]
-        [[ -z "$(lsblk -nro MOUNTPOINTS "$metadata")" ]]
-        [[ -z "$(wipefs --no-act --noheadings --output TYPE "$metadata")" ]]
+      if ! vgs "$vg" >/dev/null 2>&1; then
+        [[ "$allow_create" == yes ]] ||
+          fail "Metadata VG missing; creation not authorized"
 
-        pvcreate --yes "$metadata"
+        [[ $(lsblk -nrpo NAME "$metadata" | wc -l) == 1 ]] ||
+          fail "Metadata partition has dependent devices"
+
+        [[ -z "$(lsblk -nro MOUNTPOINTS "$metadata")" ]] ||
+          fail "Metadata partition is mounted"
+
+        if pvs "$metadata" >/dev/null 2>&1; then
+          current_vg=$(pvs --noheadings -o vg_name "$metadata" | xargs)
+
+          [[ -z "$current_vg" ]] ||
+            fail "Metadata PV belongs to unexpected VG: $current_vg"
+
+          echo "Reusing existing unassigned metadata PV"
+        else
+          signatures=$(wipefs --no-act --noheadings --output TYPE "$metadata")
+
+          [[ -z "$signatures" ]] ||
+            fail "Unexpected metadata partition signatures: $signatures"
+
+          pvcreate --yes "$metadata"
+          echo "Metadata PV created"
+        fi
+
         vgcreate --yes "$vg" "$metadata"
-        lvcreate --yes -l 100%FREE -n "$lv" "$vg"
-
-        echo "Metadata LV created"
+        echo "Metadata VG created"
       fi
+
+      backing=$(pvs --noheadings -o pv_name --select "vg_name=$vg" | xargs)
+
+      [[ "$backing" == "$metadata" ]] ||
+        fail "Metadata VG has unexpected backing device: $backing"
+
+      [[ "$(vgs --noheadings -o pv_count "$vg" | xargs)" == "1" ]] ||
+        fail "Metadata VG must contain exactly one PV"
+
+      lv_count=$(vgs --noheadings -o lv_count "$vg" | xargs)
+
+      case "$lv_count" in
+        0)
+          [[ "$allow_create" == yes ]] ||
+            fail "Metadata LV missing; creation not authorized"
+
+          lvcreate --yes -l 100%FREE -n "$lv" "$vg"
+          echo "Metadata LV created"
+          ;;
+        1)
+          lvs "$vg/$lv" >/dev/null ||
+            fail "Metadata VG contains an unexpected LV"
+
+          echo "Metadata LV already exists"
+          ;;
+        *)
+          fail "Metadata VG contains unexpected logical volumes"
+          ;;
+      esac
+
+      [[ -b "$lv_path" ]] ||
+        fail "Metadata LV block device is unavailable: $lv_path"
   delegate_to: "{{ item.name }}"
   loop: "{{ ceph_layout }}"
   register: metadata_lvm
-  changed_when: "'Metadata LV created' in metadata_lvm.stdout"
+  changed_when: >
+    'Metadata PV created' in metadata_lvm.stdout or
+    'Metadata VG created' in metadata_lvm.stdout or
+    'Metadata LV created' in metadata_lvm.stdout
 
 - name: Generate Ceph Helm values from inventory
   template:
