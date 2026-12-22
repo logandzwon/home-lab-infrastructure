@@ -28,11 +28,12 @@
       - smartmontools
       - lm-sensors
       - linux-firmware
+      - libva2
+      - intel-media-va-driver-non-free
       - intel-gpu-tools
       - vainfo
-      - libva2
-      - intel-media-va-driver
       - update-notifier-common
+      - rsync
       - bzip2
 
 - name: Configure automatic security updates
