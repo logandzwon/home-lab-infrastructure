@@ -55,7 +55,7 @@
               {% endif %}
           loop: "{{ [primary, secondary] }}"
         - command: kubectl -n {{ ns }} wait pods --all --for=condition=Ready --timeout=8m
-        - command: kubectl -n {{ ns }} exec {{ primary }} -- sh -ec 'echo {{ ns }} >/block/test && cp /block/test /fs/test'
+        - command: kubectl -n {{ ns }} exec {{ primary }} -- sh -ec 'echo {{ ns }} >/block/test && cp /block/test /fs/test && sync'
         - command: kubectl -n {{ ns }} exec {{ secondary }} -- cat /fs/test
           register: readback
           failed_when: readback.rc != 0 or readback.stdout != ns
