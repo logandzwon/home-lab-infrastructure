@@ -45,7 +45,8 @@ management addresses, roles and physical Ceph disk assignments.
 | vip.yml | Kubernetes API high availability |
 | platform.yml | Kubernetes platform deployment |
 | kubelet-tls.yml | Secure kubelet serving certificates |
-| cephstorage.yml | Rook-Ceph deployment and safety checks |
+| ceph-discovery.yml | Discover the dedicated SSD metadata partition |
+| cephstorage.yml | Metadata LVM preparation, Rook-Ceph deployment and safety checks |
 | virtualization.yml | KubeVirt, CDI and Headlamp |
 | sensors.yml | Hardware monitoring configuration |
 | templates/ | Generated configuration and Helm values |
@@ -96,8 +97,15 @@ Run commands from the Ansible project directory.
 The default SSH user is docker. Override it in the inventory
 when necessary. Use -K if sudo requires a password.
 
-The current architecture requires exactly three controllers
-and one dedicated Ceph OSD disk per controller.
+The current architecture requires exactly three controllers.
+Each controller requires:
+
+- One SSD for Ubuntu and dedicated Ceph BlueStore metadata.
+- One dedicated 2 TB rotational disk for Ceph OSD data.
+- A dedicated 76 GiB metadata partition (partition 3) on the OS SSD.
+
+AutoUSB creates the required SSD partition layout.
+Ansible prepares the dedicated Ceph metadata LVM volumes.
 
 ## Inventory
 
@@ -265,6 +273,9 @@ prerequisites rather than operations performed by site.yml.
 
 - ceph_encrypted
 - ceph_osds_per_device
+- ceph_metadata_vg
+- ceph_metadata_lv_name
+- ceph_metadata_lv
 - ceph_replica_size
 - ceph_min_replica_size
 - ceph_layout
@@ -273,6 +284,26 @@ The Ceph disk layout is generated from inventory.
 
 The current supported storage architecture uses three
 dedicated 2 TB rotational disks, one per controller.
+
+Each controller also provides a dedicated SSD partition
+for BlueStore block.db metadata.
+
+Ansible discovers partition 3 on the physical OS SSD
+using its persistent /dev/disk/by-id/ path and creates:
+
+- Physical volume on the dedicated metadata partition.
+- Volume group: ceph-db-vg.
+- Logical volume: ceph-db, using all available VG capacity.
+- Metadata device: /dev/ceph-db-vg/ceph-db.
+
+Existing metadata volumes are validated and preserved.
+The metadata volume group is independent of ubuntu-vg.
+
+Rook-Ceph manages LUKS encryption of both the HDD
+BlueStore data LV and the SSD block.db LV.
+
+Ceph encryption is independent of Ubuntu system disk
+encryption and its TPM-backed unlock mechanism.
 
 OSD encryption is required.
 
@@ -466,7 +497,17 @@ Confirm physical Ceph disk identities using:
 
 Compare the results with inventory.yml.
 
-Ceph disks must be dedicated, blank and unmounted.
+Ceph HDDs must be dedicated, blank and unmounted.
+
+The OS SSD must contain the dedicated metadata partition
+created by AutoUSB or an equivalent installation procedure.
+
+Ansible automatically discovers and prepares the metadata
+PV, VG and LV before deploying the CephCluster.
+
+Manual LVM creation is not required for a fresh installation.
+Do not manually encrypt the metadata partition or LV;
+Rook-Ceph manages its encryption.
 
 The initial storage deployment rejects existing partitions,
 filesystem signatures and unexpected disk configurations.
@@ -501,7 +542,8 @@ The complete deployment performs the following operations:
 10. Configure and validate kubelet serving certificates.
 11. Install Metrics Server and MetalLB.
 12. Configure certificates, Traefik and ExternalDNS.
-13. Deploy Rook-Ceph and CSI storage.
+13. Discover and prepare Ceph metadata LVM storage,
+    then deploy Rook-Ceph and CSI storage.
 14. Deploy Prometheus, Grafana and Alertmanager.
 15. Deploy KubeVirt, CDI and Headlamp.
 
@@ -579,6 +621,12 @@ Neither storage class is configured as the default.
 
 Both use a Delete reclaim policy. Deleting a PVC may delete
 its backing storage.
+
+Each Ceph OSD uses a dedicated 2 TB HDD for BlueStore
+data and a dedicated SSD logical volume for block.db.
+
+Both logical volumes are encrypted by Ceph. The SSD
+metadata capacity does not contribute to usable pool capacity.
 
 The three 2 TB disks provide approximately 2 TB of nominal
 replicated capacity before overhead and operational reserve.
