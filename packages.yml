@@ -26,6 +26,7 @@
       - lvm2
       - cryptsetup
       - smartmontools
+      - hdparm
       - lm-sensors
       - linux-firmware
       - libva2
@@ -45,3 +46,49 @@
     content: |
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "1";
+
+- name: Discover residual kernel packages
+  ansible.builtin.shell: |
+    dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' |
+      awk '$1 == "rc" && $2 ~ /^linux-(image|modules|headers)/ {print $2}'
+  register: residual_kernel_packages
+  changed_when: false
+
+- name: Purge residual kernel packages
+  ansible.builtin.apt:
+    name: "{{ residual_kernel_packages.stdout_lines }}"
+    state: absent
+    purge: true
+  when: residual_kernel_packages.stdout_lines | length > 0
+
+- name: Discover orphaned kernel module directories
+  ansible.builtin.shell: |
+    set -eu
+    for directory in /usr/lib/modules/*; do
+        [ -d "$directory" ] || continue
+        [ -L "$directory" ] && continue
+
+        version="${directory##*/}"
+
+        [ "$version" = "$(uname -r)" ] && continue
+        [ -e "/boot/vmlinuz-$version" ] && continue
+
+        if dpkg-query -W -f='${db:Status-Abbrev}\n' \
+            "linux-image-$version" \
+            "linux-image-unsigned-$version" \
+            "linux-modules-$version" \
+            "linux-modules-extra-$version" 2>/dev/null |
+            grep -q '^ii'; then
+            continue
+        fi
+
+        printf '%s\n' "$directory"
+    done
+  register: orphaned_kernel_directories
+  changed_when: false
+
+- name: Remove orphaned kernel module directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ orphaned_kernel_directories.stdout_lines }}"

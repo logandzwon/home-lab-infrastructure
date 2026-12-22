@@ -46,3 +46,137 @@
     path: /etc/fstab
     regexp: '^([^#\s]\S*\s+\S+\s+swap\s+.*)$'
     replace: '# \1'
+
+- name: Enable discard passthrough on encrypted root
+  ansible.builtin.replace:
+    path: /etc/crypttab
+    regexp: '^(cryptroot\s+\S+\s+\S+\s+)luks$'
+    replace: '\1luks,discard'
+    backup: true
+
+- name: Rebuild all installed initramfs images
+  ansible.builtin.command: dracut --regenerate-all --force
+
+- name: Enable periodic SSD TRIM
+  ansible.builtin.systemd_service:
+    name: fstrim.timer
+    enabled: true
+    state: started
+
+- name: Enable SMART monitoring
+  ansible.builtin.systemd_service:
+    name: smartmontools.service
+    enabled: true
+    state: started
+
+- name: Discover rotational SATA drives and power management capabilities
+  ansible.builtin.shell: |
+    set -eu
+
+    for link in /dev/disk/by-id/ata-*; do
+        [ -L "$link" ] || continue
+
+        device=$(readlink -f "$link")
+        disk="${device##*/}"
+
+        [ -e "/sys/block/$disk/queue/rotational" ] || continue
+        [ "$(cat "/sys/block/$disk/queue/rotational")" = "1" ] || continue
+
+        apm=$(hdparm -B "$device" 2>&1 || true)
+
+        printf '%s {\n' "$link"
+        printf '    force_spindown_time = 0\n'
+
+        if printf '%s\n' "$apm" |
+            grep -Eq 'APM_level[[:space:]]*=[[:space:]]*(off|[0-9]+)'; then
+            printf '    apm = 255\n'
+        fi
+
+        printf '}\n'
+    done
+  register: hdd_power_configuration
+  changed_when: false
+
+- name: Persist HDD power management
+  ansible.builtin.blockinfile:
+    path: /etc/hdparm.conf
+    marker: "# {mark} ANSIBLE MANAGED HDD POWER MANAGEMENT"
+    block: "{{ hdd_power_configuration.stdout }}"
+
+- name: Persist SATA link performance policy
+  ansible.builtin.copy:
+    dest: /etc/udev/rules.d/99-sata-performance.rules
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      ACTION=="add", SUBSYSTEM=="scsi_host", TEST=="link_power_management_policy", ATTR{link_power_management_policy}="max_performance"
+  register: sata_performance_rule
+
+- name: Reload udev rules
+  ansible.builtin.command: udevadm control --reload-rules
+  when: sata_performance_rule.changed
+
+- name: Install HDD power policy script
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/hdd-power-policy
+    owner: root
+    group: root
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+
+      for link in /dev/disk/by-id/ata-*; do
+          [ -L "$link" ] || continue
+
+          device=$(readlink -f "$link")
+          disk="${device##*/}"
+
+          [ -e "/sys/block/$disk/queue/rotational" ] || continue
+          [ "$(cat "/sys/block/$disk/queue/rotational")" = "1" ] || continue
+
+          apm=$(hdparm -B "$device" 2>&1 || true)
+
+          if printf '%s\n' "$apm" |
+              grep -Eq 'APM_level[[:space:]]*=[[:space:]]*(off|[0-9]+)'; then
+              hdparm -B 255 "$device"
+          fi
+
+          hdparm -S 0 "$device"
+      done
+  register: hdd_power_script
+
+- name: Install HDD power policy service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/hdd-power-policy.service
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=Enforce server HDD power policy
+      Wants=systemd-udev-settle.service
+      After=systemd-udev-settle.service
+      Before=kubelet.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/hdd-power-policy
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+  register: hdd_power_service
+
+- name: Enable HDD power policy service
+  ansible.builtin.systemd_service:
+    name: hdd-power-policy.service
+    daemon_reload: true
+    enabled: true
+    state: >-
+      {{
+        'restarted'
+        if hdd_power_script.changed or hdd_power_service.changed
+        else 'started'
+      }}
