@@ -10,7 +10,7 @@ triggerLoopOnEvent: true
 sources:
   - gateway-httproute
   - service
-policy: upsert-only
+policy: sync
 registry: txt
 txtOwnerId: {{ external_dns_internal_owner_id }}
 txtPrefix: external-dns-
