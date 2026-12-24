@@ -1,0 +1,16 @@
+---
+- name: Manage controller VLAN 41 return routing
+  hosts: controllers
+  become: true
+  gather_facts: false
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - name: Require an explicit action and restrict the trial to the announcer
+      assert:
+        that:
+          - vlan41_mode | default('') in ['trial', 'install', 'remove']
+          - vlan41_mode != 'trial' or ansible_play_hosts_all | length == 1
+          - vlan41_mode != 'install' or vlan41_persistent | bool
+          - not ansible_check_mode
+    - import_tasks: vlan41-tasks.yml

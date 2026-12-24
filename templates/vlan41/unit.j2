@@ -1,0 +1,20 @@
+[Unit]
+Description=Unnumbered MetalLB VLAN 41 return path
+After=network-online.target sys-subsystem-net-devices-vlan41.device
+Wants=network-online.target
+BindsTo=sys-subsystem-net-devices-vlan41.device
+
+[Service]
+{% if vlan41_mode == 'trial' %}
+Type=exec
+ExecStartPre=/bin/bash /etc/lab-v41/route.sh up
+ExecStart=/usr/bin/sleep 180
+{% else %}
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/lab-v41/route.sh up
+{% endif %}
+ExecStopPost=/bin/bash /etc/lab-v41/route.sh down
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+---
+- name: Check each eligible controller before staging MetalLB services
+  hosts: controllers
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - command: ip -j -d link show dev vlan41
+      changed_when: false
+      register: service_link
+    - assert:
+        that:
+          - ansible_play_hosts_all | sort == groups.controllers | sort
+          - link.linkinfo.info_kind == 'vlan'
+          - link.linkinfo.info_data.id == 41
+          - "'UP' in link.flags and 'LOWER_UP' in link.flags"
+      vars:
+        link: "{{ service_link.stdout | from_json | first }}"
+
+- name: Add VLAN 41 to the existing MetalLB instance
+  hosts: primary_controller
+  gather_facts: false
+  become: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - import_tasks: services-apply.yml

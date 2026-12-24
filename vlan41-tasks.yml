@@ -1,0 +1,116 @@
+---
+- name: Look for an existing installation
+  stat:
+    path: /etc/systemd/system/lab-v41.service
+  register: v41_unit
+
+- name: Disable and stop the scoped service on removal
+  systemd_service:
+    name: lab-v41.service
+    state: stopped
+    enabled: false
+  when: vlan41_mode == 'remove' and v41_unit.stat.exists
+
+- name: Configure or test the unnumbered service path
+  when: vlan41_mode != 'remove'
+  block:
+    - name: Check VLAN 41 parameters
+      assert:
+        that:
+          - vlan41_router_mac is match('^([0-9a-f]{2}:){5}[0-9a-f]{2}$')
+          - services_static_pool == '10.0.41.100-10.0.41.149'
+          - services_dynamic_pool == '10.0.41.150-10.0.41.199'
+    - name: Refuse to replace an enabled or running service during a trial
+      shell: |
+        if systemctl is-enabled --quiet lab-v41.service || systemctl is-active --quiet lab-v41.service; then exit 1; fi
+        test ! -e /run/lab-v41
+      when: vlan41_mode == 'trial'
+      changed_when: false
+    - name: Ensure the nft CLI is present on fresh installations
+      apt:
+        name: nftables
+        state: present
+      when: vlan41_mode == "install"
+    - name: Create private configuration directory
+      file:
+        path: /etc/lab-v41
+        state: directory
+        mode: '0700'
+    - name: Check for nft without installing anything during a trial
+      command: /usr/sbin/nft --version
+      changed_when: false
+    - name: Stage the rules and helper
+      template:
+        src: "vlan41/{{ item }}.j2"
+        dest: "/etc/lab-v41/{{ item }}"
+        mode: "0700"
+        validate: "{{ '/bin/bash -n %s' if item == 'route.sh' else '/usr/sbin/nft -c -f %s' }}"
+      loop: [route.sh, policy.nft]
+      register: v41_files
+    - name: Validate staged nft rules on the target even on a retry
+      command: /usr/sbin/nft -c -f /etc/lab-v41/policy.nft
+      changed_when: false
+      when: vlan41_mode == "trial"
+    - name: Install the systemd unit
+      template:
+        src: vlan41/unit.j2
+        dest: /etc/systemd/system/lab-v41.service
+        mode: '0644'
+      register: v41_service
+    - name: Start the permanent controller service
+      systemd_service:
+        name: lab-v41.service
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if v41_files.changed or v41_service.changed else 'started' }}"
+      when: vlan41_mode == 'install'
+    - name: Try the path from the Mac and stop automatically
+      when: vlan41_mode == 'trial'
+      block:
+        - systemd_service:
+            name: lab-v41.service
+            daemon_reload: true
+            enabled: false
+            state: started
+        - name: Request the HTTP probe from the Ansible control machine
+          uri:
+            url: http://10.0.41.149:8080/
+            return_content: true
+            use_proxy: false
+            timeout: 5
+          delegate_to: localhost
+          become: false
+          register: v41_http
+          failed_when: v41_http.status != 200 or v41_http.content | default('') | trim != 'vlan41-ok'
+        - name: Require replies leaving vlan41 after reverse NAT
+          command: nft -j list counter ip lab_v41 probe_out
+          register: v41_count
+          changed_when: false
+          failed_when: >-
+            v41_count.rc != 0 or
+            ((v41_count.stdout | from_json).nftables | selectattr('counter','defined')
+            | map(attribute='counter.packets') | sum) < 1
+        - debug:
+            msg: "vlan41-ok returned to the Mac and the VLAN 41 egress counter advanced"
+      rescue:
+        - command: nft list table ip lab_v41
+          register: v41_diag
+          failed_when: false
+          changed_when: false
+        - command: journalctl -u lab-v41.service -n 15 --no-pager
+          register: v41_log
+          changed_when: false
+        - fail:
+            msg: "{{ v41_diag.stdout_lines + v41_log.stdout_lines }}"
+      always:
+        - systemd_service:
+            name: lab-v41.service
+            state: stopped
+        - name: Confirm the temporary routing changes are gone
+          shell: |
+            set -eu
+            test "$(cat /proc/sys/net/ipv4/conf/vlan41/rp_filter)" = 2
+            test ! -e /run/lab-v41
+            if ip -4 rule | grep -q '^1041:'; then exit 1; fi
+            if nft list table ip lab_v41 >/dev/null 2>&1; then exit 1; fi
+          changed_when: false

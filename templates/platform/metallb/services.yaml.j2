@@ -1,0 +1,24 @@
+{% for pool, addresses in [('static', services_static_pool), ('dynamic', services_dynamic_pool)] %}
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: services-{{ pool }}
+  namespace: metallb-system
+spec:
+  addresses: ["{{ addresses }}"]
+  autoAssign: false
+{% endfor %}
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: vlan41-services
+  namespace: metallb-system
+spec:
+  ipAddressPools: [services-static, services-dynamic]
+  interfaces: [vlan41]
+  nodeSelectors:
+    - matchExpressions:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists

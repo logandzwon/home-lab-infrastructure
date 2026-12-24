@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+state=/run/lab-v41
+policy=/etc/lab-v41/policy.nft
+mac={{ vlan41_router_mac }}
+rpf=/proc/sys/net/ipv4/conf/vlan41/rp_filter
+rule=(priority 1041 from {{ kubernetes_pod_subnet }} fwmark 0x2000/0x2000 lookup 41)
+route=(table 41 default via 10.0.41.1 dev vlan41 onlink mtu 1500)
+fail() { echo "$*" >&2; exit 1; }
+
+if [[ $1 == down ]]; then
+    [[ -d $state ]] || exit 0
+    if [[ -e $state/rpf && -e $rpf ]]; then cat "$state/rpf" > "$rpf"; fi
+    if [[ -f $state/rule ]]; then ip -4 rule del "${rule[@]}" || true; fi
+    if [[ -f $state/route ]]; then ip -4 route del table 41 default via 10.0.41.1 dev vlan41 || true; fi
+    if [[ -f $state/neigh ]]; then ip -4 neigh del 10.0.41.1 dev vlan41 || true; fi
+    if [[ -f $state/nft ]]; then nft delete table ip lab_v41 || true; fi
+    rm -f "$state"/{rule,route,neigh,nft,rpf}
+    rmdir "$state"
+    exit 0
+fi
+[[ $1 == up && ! -e $state ]] || fail "Unexpected mode or existing state"
+[[ $(cat /proc/sys/net/ipv4/conf/all/rp_filter) == 0 ]] || fail "Global rp_filter must already be 0"
+[[ $(cat "$rpf") == 2 ]] || fail "Expected vlan41 rp_filter=2"
+[[ -z $(ip -4 -o addr show dev vlan41) ]] || fail "vlan41 has an IPv4 address"
+ip -d link show dev vlan41 | grep -q '802.1Q id 41 ' || fail "Expected VLAN 41"
+rules=$(ip -4 rule show)
+if grep -Eq '^1041:|lookup 41( |$)|fwmark 0x2000(/| )' <<<"$rules"; then fail "Rule conflict"; fi
+routes=$(ip -4 route show table all)
+if grep -Eq ' table 41( |$)' <<<"$routes"; then fail "Table 41 in use"; fi
+if nft list table ip lab_v41 &>/dev/null; then fail "Existing nft table"; fi
+neighbor=$(ip -4 neigh show to 10.0.41.1 dev vlan41)
+if [[ -n $neighbor && $neighbor != *"lladdr $mac PERMANENT"* ]]; then fail "Inspect existing neighbor: $neighbor"; fi
+nft -c -f "$policy"
+mkdir -m 700 "$state"
+cat "$rpf" > "$state/rpf"
+nft -f "$policy"
+touch "$state/nft"
+if [[ -z $neighbor ]]; then
+    ip neigh add 10.0.41.1 lladdr "$mac" nud permanent dev vlan41
+    touch "$state/neigh"
+fi
+ip -4 route add "${route[@]}"
+touch "$state/route"
+ip -4 rule add "${rule[@]}"
+touch "$state/rule"
+echo 0 > "$rpf"

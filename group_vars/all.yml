@@ -44,6 +44,12 @@ external_ingress_vip: 10.0.40.101
 # MetalLB address pools
 metallb_static_pool: 10.0.40.100-10.0.40.149
 metallb_dynamic_pool: 10.0.40.150-10.0.40.199
+# Staged service pools require explicit selection until return routing is verified.
+services_static_pool: 10.0.41.100-10.0.41.149
+services_dynamic_pool: 10.0.41.150-10.0.41.199
+# Routed service clients only. MAC observed on VLAN 41 from the UDM.
+vlan41_router_mac: "d8:b3:70:37:6e:6f"
+vlan41_persistent: true
 
 node_label_prefix: "{{ cluster_name }}.node"
 node_power_label: "{{ node_label_prefix }}/power"

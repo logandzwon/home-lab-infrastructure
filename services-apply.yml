@@ -1,0 +1,7 @@
+---
+- name: Stage service pools and restrict their ARP announcements to VLAN 41
+  command:
+    cmd: kubectl apply -f -
+    stdin: "{{ lookup('template', 'platform/metallb/services.yaml.j2') }}"
+  register: service_pools
+  changed_when: "'created' in service_pools.stdout or 'configured' in service_pools.stdout"

@@ -147,6 +147,8 @@
         - helm upgrade --install metallb charts/metallb-0.16.2.tgz -n metallb-system --create-namespace -f platform/metallb/values.yaml --wait
         - kubectl apply -f platform/metallb/address-pools.yaml
 
+    - import_tasks: services-apply.yml
+
     - name: Create isolated namespaces
       shell: kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
       loop: [traefik, traefik-external, external-dns, rook-ceph]

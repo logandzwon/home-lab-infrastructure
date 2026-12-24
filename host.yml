@@ -42,6 +42,12 @@
 - import_tasks: kernel.yml
   tags: [kernel]
 
+- import_tasks: vlan41-tasks.yml
+  when: inventory_hostname in groups.controllers and vlan41_persistent | bool
+  vars:
+    vlan41_mode: install
+  tags: [network]
+
 - import_tasks: kubernetes-packages.yml
   tags: [packages, kubernetes-packages]
 
