@@ -75,7 +75,7 @@ gateway:
 service:
   enabled: true
   annotations:
-    metallb.io/address-pool: static-vips
+    metallb.io/address-pool: services-static
     metallb.io/loadBalancerIPs: "{{ external_ingress_vip }}"
   spec:
     type: LoadBalancer

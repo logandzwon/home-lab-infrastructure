@@ -39,7 +39,7 @@ kubernetes_api_endpoint: "{{ kubernetes_api_hostname }}:{{ kubernetes_api_port }
 
 # Ingress networking
 internal_ingress_vip: 10.0.40.100
-external_ingress_vip: 10.0.40.101
+external_ingress_vip: 10.0.41.101
 
 # MetalLB address pools
 metallb_static_pool: 10.0.40.100-10.0.40.149
