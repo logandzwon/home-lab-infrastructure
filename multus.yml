@@ -1,0 +1,46 @@
+---
+- name: Install Multus and Whereabouts on the existing Cilium network
+  hosts: primary_controller
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  module_defaults:
+    ansible.builtin.command:
+      chdir: "{{ lab_root }}"
+  tasks:
+    - name: Confirm coexistence with the primary CNI
+      command: kubectl -n kube-system get configmap cilium-config -o json
+      changed_when: false
+      register: cilium_cm
+    - assert:
+        that:
+          - (cilium_cm.stdout | from_json).data['cni-exclusive'] == 'false'
+          - secondary_vlans | map('string') | difference((cilium_cm.stdout | from_json).data['vlan-bpf-bypass'].split()) | length == 0
+    - name: Stage bundled resources
+      copy:
+        src: assets/platform/secondary/
+        dest: "{{ lab_root }}/platform/secondary/"
+        mode: '0600'
+    - name: Verify pinned networking assets
+      command: "sha256sum -c -"
+      args:
+        stdin: "{{ item }}"
+      loop: "{{ lookup('file', 'assets/SHA256SUMS').splitlines() | select('search', 'platform/secondary/') | list }}"
+      changed_when: false
+    - name: Render the shared secondary networks
+      template:
+        src: secondary-nads.yaml.j2
+        dest: "{{ lab_root }}/secondary-nads.yaml"
+        mode: '0600'
+    - include_tasks: step.yml
+      loop:
+        - kubectl apply --server-side -f platform/secondary/multus.yaml
+        - kubectl wait --for=condition=Established crd/network-attachment-definitions.k8s.cni.cncf.io --timeout=2m
+        - kubectl -n kube-system rollout status daemonset/kube-multus-ds --timeout=5m
+        - kubectl apply --server-side -f platform/secondary/crds.yaml
+        - kubectl wait --for=condition=Established -f platform/secondary/crds.yaml --timeout=2m
+        - kubectl apply --server-side -f platform/secondary/whereabouts.yaml
+        - kubectl -n kube-system rollout status daemonset/whereabouts --timeout=5m
+        - kubectl apply --server-side -f secondary-nads.yaml

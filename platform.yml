@@ -121,6 +121,8 @@
         - helm upgrade --install cert-manager charts/cert-manager-v1.21.3.tgz -n cert-manager --create-namespace -f platform/cert-manager/values.yaml --set prometheus.servicemonitor.enabled=true --wait
         - helm upgrade --install kubelet-csr-approver charts/kubelet-csr-approver-1.2.16.tgz -n kube-system -f platform/kubelet-csr-approver/values.yaml --wait --timeout 5m
 
+- import_playbook: multus.yml
+
 - import_playbook: kubelet-tls.yml
 
 - name: Deploy remaining platform services

@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ secondary_namespace }}
+{% for vid in secondary_bridges %}
+{% for dynamic in [true, false] %}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: vlan{{ vid }}{{ '' if dynamic else '-l2' }}
+  namespace: {{ secondary_namespace }}
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": "vlan{{ vid }}{{ '' if dynamic else '-l2' }}",
+      "type": "bridge",
+      "bridge": "br-vlan{{ vid }}",
+      "mtu": {{ management_mtu }},
+      "isGateway": false,
+      "ipMasq": false,
+{% if dynamic %}
+      "ipam": {
+        "type": "whereabouts",
+        "range": "10.0.{{ vid }}.0/24",
+        "range_start": "10.0.{{ vid }}.100",
+        "range_end": "10.0.{{ vid }}.199"
+      }
+{% else %}
+      "ipam": {}
+{% endif %}
+    }
+{% endfor %}
+{% endfor %}

@@ -44,6 +44,11 @@
       loop:
         - /etc/kubernetes
         - /etc/cni/net.d/05-cilium.conflist
+        - /etc/cni/net.d/00-multus.conf
+        - /etc/cni/net.d/multus.d
+        - /etc/cni/net.d/whereabouts.d
+        - /opt/cni/bin/multus-shim
+        - /opt/cni/bin/whereabouts
         - /opt/cni/bin/cilium-cni
         - /var/lib/cni
         - /var/lib/cilium

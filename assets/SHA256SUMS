@@ -3,6 +3,9 @@ fb28704c1d381c41b43a0d3ddcc86e04ad80c7d0c556a8e758fa45fe479a06dd  ./ceph/charts/
 b75f169f2363443e6f522b73cc6a8091f92f3f541e0579a4ce87e4ce947abf15  ./ceph/charts/rook-ceph-cluster-1.21.4.tgz
 31a351719924ff65aba33cfa9a31c96ef90c1e55d74e5ffcca267c716ef89840  ./ceph/csi-values.yaml
 2a32ca6d1cc1d0322a60cdb755be806e0fc3080d6dfcde1af82c3acedc62f636  ./ceph/operator-values.yaml
+d6ae26f50b66333f2257cd7c838f502eddc3a034cd87b5a83e05adc6bd531551  ./platform/secondary/crds.yaml
+bec22327ea7eb6745eafeeb8fe4748880d823b1083f668fa657cd23ea85baf26  ./platform/secondary/multus.yaml
+43ddd0f4a834774cf01d6a35634af182b4538a7931c45acb285fb23c2ce7d834  ./platform/secondary/whereabouts.yaml
 9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17  ./charts/cert-manager-v1.21.3.tgz
 0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21  ./charts/cilium-1.20.5.tgz
 faa471a8c5c55125b3dceed1cf73000e1ced18f07e2088e5e12e75292fb9ae62  ./charts/headlamp-0.46.0.tgz

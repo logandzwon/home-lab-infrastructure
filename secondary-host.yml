@@ -1,0 +1,62 @@
+---
+- name: Protect the existing management path
+  assert:
+    that:
+      - ansible_facts.default_ipv4.address == ansible_host
+      - ansible_facts.default_ipv4.gateway == management_gateway
+      - secondary_bridges | difference(secondary_vlans) | length == 0
+      - unifi_management_vlan not in secondary_vlans
+
+- name: Prepare tagged interfaces on the existing management uplink
+  block:
+    - name: Write only the secondary network fragment
+      template:
+        src: secondary-netplan.yaml.j2
+        dest: /etc/netplan/90-lab-secondary.yaml
+        mode: '0600'
+        backup: true
+      register: fragment
+
+    - name: Validate merged Netplan configuration
+      command: netplan generate
+      changed_when: false
+      when: fragment.changed and not ansible_check_mode
+
+    - name: Activate secondary links
+      command: netplan apply
+      when: fragment.changed and not ansible_check_mode
+
+    - name: Check the management route and tagged links
+      shell: |
+        set -eu
+        ip -4 route show default | grep -F 'via {{ management_gateway }} dev {{ ansible_facts.default_ipv4.interface }}'
+        {% for vid in secondary_vlans %}
+        ip -d link show dev vlan{{ vid }} | grep -F 'id {{ vid }}'
+        {% endfor %}
+        {% for vid in secondary_bridges %}
+        ip link show dev vlan{{ vid }} | grep -F 'master br-vlan{{ vid }} '
+        {% endfor %}
+      register: links
+      retries: 6
+      delay: 3
+      until: links.rc == 0
+      changed_when: false
+      when: not ansible_check_mode
+  rescue:
+    - name: Restore the previous fragment when present
+      copy:
+        remote_src: true
+        src: "{{ fragment.backup_file }}"
+        dest: /etc/netplan/90-lab-secondary.yaml
+        mode: '0600'
+      when: fragment.backup_file is defined
+    - name: Remove only a newly introduced fragment
+      file:
+        path: /etc/netplan/90-lab-secondary.yaml
+        state: absent
+      when: fragment.changed | default(false) and fragment.backup_file is not defined
+    - name: Reapply previous configuration
+      command: netplan apply
+      when: fragment.changed | default(false)
+    - fail:
+        msg: Secondary networking failed. Inspect this host before continuing.

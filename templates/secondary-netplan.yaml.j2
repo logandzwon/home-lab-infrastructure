@@ -1,0 +1,29 @@
+# Managed by Ansible. The native management network owns the default route.
+network:
+  version: 2
+  vlans:
+{% for vid in secondary_vlans %}
+    vlan{{ vid }}:
+      id: {{ vid }}
+      link: "{{ ansible_facts.default_ipv4.interface }}"
+      mtu: {{ management_mtu }}
+      optional: true
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+{% endfor %}
+  bridges:
+{% for vid in secondary_bridges %}
+    br-vlan{{ vid }}:
+      interfaces: [vlan{{ vid }}]
+      mtu: {{ management_mtu }}
+      optional: true
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      parameters:
+        stp: false
+        forward-delay: 0
+{% endfor %}

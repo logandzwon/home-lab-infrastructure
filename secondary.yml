@@ -1,0 +1,68 @@
+---
+# Retrofit the current three-controller cluster without rerunning platform.yml.
+- name: Prepare the current network
+  hosts: primary_controller
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  tasks:
+    - command: kubectl get nodes -o json
+      changed_when: false
+      register: nodes
+    - command: helm list -n kube-system --filter '^cilium$' -o json
+      changed_when: false
+      register: releases
+    - name: Refuse a partial rollout or a chart version change
+      assert:
+        that:
+          - (nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | sort == groups.controllers | sort
+          - (releases.stdout | from_json | first).chart == 'cilium-1.20.5'
+    - command: kubectl -n kube-system get cm cilium-config -o json
+      register: current
+      changed_when: false
+    - assert:
+        that:
+          - (current.stdout | from_json).data['cni-exclusive'] == 'false'
+          - (current.stdout | from_json).data['vlan-bpf-bypass'] in ['41 42 43', '41 42 43 44']
+    - name: Include VLAN 44 in the existing Cilium release
+      when: (current.stdout | from_json).data['vlan-bpf-bypass'] == '41 42 43'
+      block:
+        - copy:
+            src: assets/charts/cilium-1.20.5.tgz
+            dest: "{{ lab_root }}/charts/cilium-1.20.5.tgz"
+            mode: '0600'
+        - command: sha256sum -c -
+          args:
+            chdir: "{{ lab_root }}"
+            stdin: "{{ lookup('file', 'assets/SHA256SUMS').splitlines() | select('search', 'charts/cilium-1.20.5.tgz') | first }}"
+          changed_when: false
+        - command:
+            argv:
+              - helm
+              - upgrade
+              - cilium
+              - "{{ lab_root }}/charts/cilium-1.20.5.tgz"
+              - -n
+              - kube-system
+              - --reuse-values
+              - --set-json
+              - 'bpf.vlanBypass=[41,42,43,44]'
+              - --wait
+              - --timeout
+              - 12m
+        - name: Reload VLAN rules on each agent
+          command: kubectl -n kube-system rollout restart ds/cilium
+    - command: kubectl -n kube-system rollout status ds/cilium --timeout=12m
+      changed_when: false
+
+- name: Configure the tagged uplinks one controller at a time
+  hosts: controllers
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - import_tasks: secondary-host.yml
+
+- import_playbook: multus.yml

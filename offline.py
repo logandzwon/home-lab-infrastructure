@@ -51,6 +51,8 @@ for line in (assets / 'SHA256SUMS').read_text().splitlines():
     assert hashlib.sha256((assets / path).read_bytes()).hexdigest() == digest, path
 
 
+subprocess.run(["python3", str(root / "check-secondary.py")], check=True)
+
 offline_tmp = tempfile.TemporaryDirectory(prefix='lab-offline-')
 ceph_values = Path(offline_tmp.name) / 'cluster-values.yaml'
 resolved_vars = Path(offline_tmp.name) / 'resolved-vars.json'

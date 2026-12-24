@@ -29,6 +29,10 @@
 - import_tasks: network.yml
   tags: [network]
 
+- import_tasks: secondary-host.yml
+  when: configure_netplan | bool
+  tags: [network]
+
 - import_tasks: packages.yml
   tags: [packages]
 

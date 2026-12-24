@@ -51,6 +51,10 @@ node_gpu_label: "{{ node_label_prefix }}/gpu"
 
 # Host networking
 configure_netplan: true
+# Tagged on the management uplink. 41 and 44 stay unnumbered until routing is configured.
+secondary_vlans: [41, 42, 43, 44]
+secondary_bridges: [42, 43]
+secondary_namespace: lab-networks
 
 
 # DNS management
