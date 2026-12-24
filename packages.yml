@@ -27,6 +27,7 @@
       - cryptsetup
       - smartmontools
       - hdparm
+      - sysstat
       - lm-sensors
       - linux-firmware
       - libva2
