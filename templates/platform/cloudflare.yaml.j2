@@ -2,6 +2,7 @@ provider:
   name: cloudflare
 sources:
   - gateway-httproute
+  - service
 policy: upsert-only
 registry: txt
 txtOwnerId: {{ external_dns_public_owner_id }}
